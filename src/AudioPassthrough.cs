@@ -155,6 +155,9 @@ public sealed class AudioPassthrough : IDisposable
         if (buf == null) return;
         buf.AddSamples(e.Buffer, 0, e.BytesRecorded);
         if (buf.WaveFormat.Encoding == WaveFormatEncoding.IeeeFloat || buf.WaveFormat is WaveFormatExtensible) TrackPeak(e);
+        if (SyncProbe.Enabled && buf.WaveFormat.BitsPerSample == 32)
+            SyncProbe.Audio(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded)),
+                            buf.WaveFormat.Channels, buf.WaveFormat.SampleRate, buf.BufferedDuration.TotalMilliseconds);
 
         // Klokken van kaart en geluidskaart lopen nooit precies gelijk: snoei als de voorraad te groot wordt.
         var f = buf.WaveFormat;

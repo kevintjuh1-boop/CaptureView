@@ -4,9 +4,23 @@ Een simpel Windows-programma dat het beeld en geluid van je USB3-capture-kaart
 ("C1-1 USB3 Video" + "C1-1 USB3 Audio") toont in een venster zonder randen.
 Dat venster deel je in Discord via **Go Live**. Openen is meteen beeld: geen scènes, geen bronnen.
 
+## Installeren
+
+Rechtsklik op `install.ps1` → **Uitvoeren met PowerShell**, of in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Dat zet CaptureView in `%LOCALAPPDATA%\Programs\CaptureView` (geen beheerdersrechten nodig) en maakt een
+snelkoppeling in het **Startmenu** en op het **bureaublad**. Na een nieuwe build opnieuw draaien = bijwerken.
+Verwijderen: `.\install.ps1 -Uninstall` (je instellingen blijven bewaard).
+
+Zonder installeren kan ook: `publish\CaptureView.exe` is één los bestand dat je overal neer kunt zetten.
+
 ## Starten
 
-Dubbelklik op `CaptureView.exe` (in `publish\`). Er hoeft niets geïnstalleerd te worden.
+Start CaptureView via het Startmenu of de snelkoppeling op je bureaublad.
 
 - Het programma zoekt de kaart zelf en kiest automatisch de beste stand.
 - Het geluid van de kaart speelt in CaptureView zelf af, zodat Discord het oppikt

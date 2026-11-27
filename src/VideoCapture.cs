@@ -367,6 +367,7 @@ public sealed class VideoCapture : IDisposable
                     try
                     {
                         if (_diag.ElapsedMilliseconds > 30000) { _diag.Restart(); LogFrame(scan0, pitch); }
+                        if (SyncProbe.Enabled && pitch > 0) SyncProbe.Frame(scan0, pitch, _width, _height, _layout == PixelLayout.YUY2 ? 2 : 1);
                         if (pitch > 0) _owner._renderer.PresentFrame(scan0, pitch, _width, _height, _layout);
                     }
                     finally { buffer2d.Unlock2D(); buffer2d.Dispose(); }
