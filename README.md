@@ -53,6 +53,20 @@ Start CaptureView via het Startmenu of de snelkoppeling op je bureaublad.
 De statusbalk en het instellingenpaneel zijn aparte vensters. Je vrienden zien ze daardoor niet
 als je alleen het CaptureView-venster deelt.
 
+## Nog een keer
+
+Iets moois gebeurd? Druk op **R** (of **Ctrl+Alt+R**, dat werkt ook als een ander venster de focus heeft,
+bijvoorbeeld Discord). De laatste 10 seconden spelen dan vertraagd (0,5×) af in het CaptureView-venster
+zelf, dus je vrienden in de stream zien het ook. Er schuiven zwarte filmbalken in beeld met
+**"Nog een keer."**, een dun lijntje laat zien hoe ver de herhaling is, en het geluid speelt vertraagd mee
+(live geluid gaat zolang zacht uit). Na afloop vervaagt het beeld terug naar live en verschijnt kort
+**LIVE** linksboven. Nog een keer op R drukken tijdens de herhaling = meteen terug naar live.
+
+Hoe: CaptureView houdt de laatste ~20 s in het geheugen bij, gecodeerd door de videokaart zelf (NVENC,
+H.264, ~16 Mbit/s, ongeveer 40 MB). Het live beeld merkt daar niets van: de encoder krijgt een kopie op
+de GPU en het tonen wacht nergens op. Alleen tijdens een herhaling wordt er gedecodeerd en getekend.
+Uitzetten: `"ReplayEnabled": false` in `settings.json` (snelheid: `ReplaySpeed`, lengte: `ReplaySeconds`).
+
 ## Sneltoetsen
 
 | Toets | Wat |
@@ -63,6 +77,7 @@ als je alleen het CaptureView-venster deelt.
 | Tab, I, rechtermuisknop | Instellingenpaneel |
 | 1 | Venster op ware grootte (1920 × 1080) |
 | Esc | Paneel sluiten / volledig scherm uit |
+| R, Ctrl+Alt+R | Nog een keer (laatste 10 s vertraagd); nogmaals = terug naar live |
 | Ctrl+R | Opnieuw verbinden |
 | U | Update installeren (als die er is) |
 | Ctrl+W / Ctrl+Q | Afsluiten |
