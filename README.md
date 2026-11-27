@@ -81,6 +81,18 @@ knallen, 10 = veel momenten), het maximum aantal clips per sessie en hoeveel sch
 iets weggegooid). De clips worden niet opnieuw gecodeerd: het beeld komt direct uit de buffer van
 "Nog een keer", dus opslaan kost ongeveer een tiende seconde.
 
+## Sessiekaart
+
+Als je CaptureView sluit (of als er 5 minuten geen beeld meer is, bijvoorbeeld omdat de PS5 uit is),
+verschijnt een **sessiekaart**: hoe lang je gespeeld hebt, het scherpste beeld van de sessie en de top 3
+momenten. Vul eventueel de naam van het spel in; die komt dan als titel op de kaart (en wordt onthouden
+voor de volgende keer). Met **Kopieer naar klembord** plak je de kaart zo in Discord; **Open map** toont
+`sessie.png` in de map van de sessie (`Video's\CaptureView\<datum tijd>\`).
+
+Het scherpste beeld wordt elke 5 seconden bepaald (Laplace-variantie op een kopie van het frame, op de
+achtergrond); zwarte laadschermen tellen niet mee. Sessies korter dan 2 minuten krijgen geen kaart.
+Instellingen in `settings.json`: `SessionCardEnabled`, `SessionCardIdleMinutes`, `SessionCardMinMinutes`.
+
 ## Sneltoetsen
 
 | Toets | Wat |

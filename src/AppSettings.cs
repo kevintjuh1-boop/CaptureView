@@ -39,6 +39,15 @@ public sealed class AppSettings
     public int HighlightSensitivity { get; set; } = 5;
     public int HighlightMaxClips { get; set; } = 20;
     public int HighlightMaxDiskMB { get; set; } = 4000;
+
+    /// <summary>Sessiekaart (PNG) bij afsluiten of na lang geen signaal.</summary>
+    public bool SessionCardEnabled { get; set; } = true;
+    /// <summary>Na zoveel minuten zonder signaal is de sessie voorbij.</summary>
+    public int SessionCardIdleMinutes { get; set; } = 5;
+    /// <summary>Kortere sessies krijgen geen kaart.</summary>
+    public int SessionCardMinMinutes { get; set; } = 2;
+    public string LastGameName { get; set; } = "";
+
     /// <summary>Ctrl+Alt+R werkt ook als CaptureView niet de focus heeft.</summary>
     public bool GlobalHotkeys { get; set; } = true;
 

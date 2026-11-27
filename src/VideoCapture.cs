@@ -25,6 +25,8 @@ public sealed class VideoCapture : IDisposable
 
     public event Action<CaptureStatus>? StatusChanged;
     public event Action<string, IReadOnlyList<VideoMode>>? ModesChanged;
+    /// <summary>Elk frame ná het tonen (capture-thread; moet snel terugkeren).</summary>
+    public event Action<IntPtr, int, int, int, PixelLayout>? FrameTap;
 
     public CaptureStatus Status { get; private set; } = new() { State = CaptureState.Searching };
 
@@ -370,6 +372,7 @@ public sealed class VideoCapture : IDisposable
                         if (_diag.ElapsedMilliseconds > 30000) { _diag.Restart(); LogFrame(scan0, pitch); }
                         if (SyncProbe.Enabled && pitch > 0) SyncProbe.Frame(scan0, pitch, _width, _height, _layout == PixelLayout.YUY2 ? 2 : 1);
                         if (pitch > 0) _owner._renderer.PresentFrame(scan0, pitch, _width, _height, _layout);
+                        if (pitch > 0) _owner.FrameTap?.Invoke(scan0, pitch, _width, _height, _layout);
                     }
                     finally { buffer2d.Unlock2D(); buffer2d.Dispose(); }
                 }
@@ -379,7 +382,7 @@ public sealed class VideoCapture : IDisposable
                     try
                     {
                         int needed = _layout == PixelLayout.NV12 ? _defaultPitch * _height * 3 / 2 : _defaultPitch * _height;
-                        if (len >= needed) _owner._renderer.PresentFrame(ptr, _defaultPitch, _width, _height, _layout);
+                        if (len >= needed) { _owner._renderer.PresentFrame(ptr, _defaultPitch, _width, _height, _layout); _owner.FrameTap?.Invoke(ptr, _defaultPitch, _width, _height, _layout); }
                     }
                     finally { buffer.Unlock(); }
                 }

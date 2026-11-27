@@ -15,7 +15,9 @@ sealed class MainForm : Form
     ReplayBuffer? _ring;
     ReplayPlayer? _replay;
     HighlightManager? _highlights;
-    readonly GameSession _session = new();
+    GameSession _session = new();
+    readonly SessionTracker _tracker;
+    bool _cardShownForSession;
     readonly ToastWindow _toast = new();
     readonly StatusOverlay _overlay = new();
     readonly SettingsPanel _panel = new();
@@ -32,6 +34,7 @@ sealed class MainForm : Form
     public MainForm(AppSettings settings)
     {
         _settings = settings;
+        _tracker = new SessionTracker(_session);
         Text = "CaptureView";
         FormBorderStyle = FormBorderStyle.None;
         BackColor = Color.Black;
@@ -130,7 +133,9 @@ sealed class MainForm : Form
             _highlights.Saved += m => BeginInvokeSafe(() =>
                 Toast("Moment bewaard", $"{(m.Manual ? "handmatig" : "automatisch")}  ·  {m.Wall:HH:mm:ss}"));
             _highlights.Skipped += reason => BeginInvokeSafe(() => Toast("Moment niet bewaard", reason, warn: true));
+            _highlights.Marked += m => _tracker.RequestThumbnail(m);
         }
+        _capture.FrameTap += _tracker.OnFrame;
         if (_settings.GlobalHotkeys) RegisterHotkeys();
 
         _overlay.Owner = this;
@@ -177,6 +182,7 @@ sealed class MainForm : Form
     void UpdateUi()
     {
         if (_capture == null || _audio == null) return;
+        CheckSessionEnd();
         var (label, dot, pulse) = VideoState();
         var st = _capture.Status;
         var items = new List<StatusOverlay.Item> { new(label, pulse ? Theme.Text : Theme.TextMuted) };
@@ -523,6 +529,64 @@ sealed class MainForm : Form
         _audio?.Dispose();
         _capture?.Dispose();
         _renderer?.Dispose();
+        // Sessiekaart: het hoofdvenster verdwijnt (Discord ziet niets meer), de kaart blijft tot je hem sluit.
+        var summary = !_cardShownForSession ? BuildSummary() : null;
+        if (summary != null)
+        {
+            _overlay.Hide(); _panel.Hide(); _toast.Hide();
+            Hide();
+            using var card = new SessionCardWindow(summary, _settings);
+            card.ShowDialog();
+        }
         base.OnFormClosing(e);
+    }
+
+    // ---------- sessiekaart ----------
+
+    /// <summary>Gegevens voor de kaart, of null als de sessie te kort was (of de kaart uit staat).</summary>
+    SessionSummary? BuildSummary()
+    {
+        if (!_settings.SessionCardEnabled) return null;
+        var live = _tracker.LiveTime;
+        if (live.TotalMinutes < Math.Max(0, _settings.SessionCardMinMinutes)) return null;
+        var (best, bestAt) = _tracker.Best;
+        List<Moment> moments;
+        lock (_session.Moments) moments = [.. _session.Moments];
+        var top = moments.Where(m => m.Thumbnail != null)
+            .OrderByDescending(m => m.Score).Take(3).OrderBy(m => m.Time)
+            .Select(m => (new Bitmap(m.Thumbnail!), m.Wall, m.Manual ? "handmatig" : "automatisch")).ToList();
+        return new SessionSummary
+        {
+            Start = _tracker.FirstFrame ?? _session.Start,
+            End = _tracker.LastFrame ?? DateTime.Now,
+            LiveTime = live,
+            Best = best, BestAt = bestAt,
+            Moments = top,
+            Folder = _session.Folder,
+            SavedClips = moments.Count(m => m.ClipPath != null),
+        };
+    }
+
+    /// <summary>Lang geen signaal (PS5 uit): kaart tonen en een nieuwe sessie beginnen.</summary>
+    void CheckSessionEnd()
+    {
+        if (_cardShownForSession || _capture == null) return;
+        var since = _capture.SinceLastFrame;
+        bool idle = since == TimeSpan.MaxValue
+            ? _tracker.LastFrame is { } last && (DateTime.Now - last).TotalMinutes >= _settings.SessionCardIdleMinutes
+            : since.TotalMinutes >= _settings.SessionCardIdleMinutes;
+        if (!idle) return;
+        var summary = BuildSummary();
+        if (summary == null) return;
+        _cardShownForSession = true;
+        Log.Write($"Sessie klaar (geen signaal), kaart voor {SessionCard.Duration(summary.LiveTime)}");
+        var card = new SessionCardWindow(summary, _settings);
+        card.FormClosed += (_, _) => card.Dispose();
+        card.Show();
+        // Volgende keer beeld = nieuwe sessie
+        _session = new GameSession();
+        _tracker.Reset(_session);
+        if (_highlights != null) _highlights.Session = _session;
+        _cardShownForSession = false;
     }
 }
