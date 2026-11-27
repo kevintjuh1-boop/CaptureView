@@ -69,8 +69,9 @@ static class Theme
             _fonts.AddMemoryFont(ptr, data.Length); // geheugen blijft bewust staan zolang het programma draait
         }
         var embedded = _fonts.Families.FirstOrDefault(f => f.Name.StartsWith("Inria Serif", StringComparison.OrdinalIgnoreCase));
-        if (embedded != null) return embedded;
-        return Pick("Inria Serif", "Georgia", "Cambria");
+        var family = embedded ?? Pick("Inria Serif", "Georgia", "Cambria");
+        Log.Write($"Kopletter: {family.Name}{(embedded != null ? " (ingebouwd)" : "")}");
+        return family;
     }
 
     public static GraphicsPath RoundRect(RectangleF r, float radius)
