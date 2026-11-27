@@ -5,6 +5,12 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--apply-update" && int.TryParse(args[2], out int pid))
+        {
+            Updater.ApplyUpdate(args[1], pid);
+            return;
+        }
+
         using var single = new Mutex(true, "CaptureView.SingleInstance", out bool first);
         if (!first)
         {
@@ -13,7 +19,7 @@ static class Program
             try { if (!single.WaitOne(15000)) return; }
             catch (AbandonedMutexException) { }
         }
-        Updater.CleanupOld();
+        Updater.CleanupNew();
 
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();

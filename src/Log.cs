@@ -22,4 +22,16 @@ static class Log
         }
         catch { }
     }
+
+    /// <summary>Voor het korte overzet-proces van de updater: update.log, wordt nooit overschreven.</summary>
+    public static void Append(string message)
+    {
+        try
+        {
+            var path = Path.Combine(Path.GetDirectoryName(FilePath)!, "update.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\n");
+        }
+        catch { }
+    }
 }

@@ -42,19 +42,51 @@ public sealed class Updater
     }
 
     /// <summary>Ruimt de oude exe van een vorige update op (die kon niet weg zolang hij draaide).</summary>
-    public static void CleanupOld() => Task.Run(async () =>
+    /// <summary>Ruimt de gedownloade CaptureView.new.exe op na een geslaagde update.</summary>
+    public static void CleanupNew() => Task.Run(async () =>
     {
-        var old = OldPath();
-        for (int i = 0; i < 20 && old != null && File.Exists(old); i++)
+        var path = NewPath();
+        for (int i = 0; i < 20 && path != null && File.Exists(path); i++)
         {
-            try { File.Delete(old); }
-            catch { await Task.Delay(1000); } // oude versie is mogelijk nog aan het afsluiten
+            try { File.Delete(path); }
+            catch { await Task.Delay(1000); } // het overzet-proces is mogelijk nog aan het afsluiten
         }
     });
 
     static string? ExePath() => Environment.ProcessPath;
-    static string? OldPath() => ExePath() is { } p ? Path.ChangeExtension(p, ".old.exe") : null;
     static string? NewPath() => ExePath() is { } p ? Path.ChangeExtension(p, ".new.exe") : null;
+
+    /// <summary>
+    /// Draait als CaptureView.new.exe --apply-update "doel" pid: wacht tot de oude versie dicht is, zet zichzelf
+    /// eroverheen (eerst als .tmp, dan vervangen, met herhaalpogingen voor virusscanners) en start de nieuwe versie.
+    /// De oude exe wordt nooit verwijderd voordat de nieuwe er volledig staat.
+    /// </summary>
+    public static void ApplyUpdate(string target, int pid)
+    {
+        try { using var old = Process.GetProcessById(pid); old.WaitForExit(15000); } catch { }
+        var self = Environment.ProcessPath!;
+        var tmp = target + ".tmp";
+        bool ok = false;
+        for (int i = 0; i < 40 && !ok; i++)
+        {
+            try
+            {
+                File.Copy(self, tmp, true);
+                File.Move(tmp, target, true);
+                ok = true;
+            }
+            catch (Exception ex)
+            {
+                if (i == 39) Log.Append("Update overzetten mislukt: " + ex.Message);
+                Thread.Sleep(500);
+            }
+        }
+        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        if (ok) Log.Append("Update overgezet naar " + target);
+        // Altijd de (nieuwe of nog oude) versie weer starten, zodat je nooit zonder programma zit.
+        try { Process.Start(new ProcessStartInfo(target, ok ? "--updated" : "") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(target)! }); }
+        catch { }
+    }
 
     public async Task CheckAsync()
     {
@@ -91,7 +123,6 @@ public sealed class Updater
         if (Busy || _downloadUrl == null || ExePath() is not { } exe) return false;
         Busy = true;
         var newPath = NewPath()!;
-        var oldPath = OldPath()!;
         try
         {
             SetState("Downloaden…");
@@ -122,13 +153,12 @@ public sealed class Updater
             }
 
             SetState("Installeren…");
-            if (File.Exists(oldPath)) File.Delete(oldPath);
-            File.Move(exe, oldPath);
-            try { File.Move(newPath, exe); }
-            catch { File.Move(oldPath, exe); throw; }
-
-            Log.Write($"Update geïnstalleerd: {Current.ToString(3)} -> {Available?.ToString(3)}");
-            Process.Start(new ProcessStartInfo(exe, "--updated") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! });
+            Log.Write($"Update gedownload: {Current.ToString(3)} -> {Available?.ToString(3)}, overzetten na afsluiten");
+            var psi = new ProcessStartInfo(newPath) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
+            psi.ArgumentList.Add("--apply-update");
+            psi.ArgumentList.Add(exe);
+            psi.ArgumentList.Add(Environment.ProcessId.ToString());
+            Process.Start(psi);
             return true;
         }
         catch (Exception ex)
