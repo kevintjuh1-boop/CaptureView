@@ -18,6 +18,20 @@ Verwijderen: `.\install.ps1 -Uninstall` (je instellingen blijven bewaard).
 
 Zonder installeren kan ook: `publish\CaptureView.exe` is één los bestand dat je overal neer kunt zetten.
 
+## Bijwerken
+
+CaptureView kijkt bij het starten of er op GitHub een nieuwere versie staat
+([Releases](https://github.com/kevintjuh1-boop/CaptureView/releases)). Is die er, dan verschijnt
+**Update x.y.z · U** in de statusbalk en een knop **Bijwerken** in het paneel (Tab). Druk op **U** of klik
+op de knop: de nieuwe exe wordt gedownload, gecontroleerd (grootte + SHA-256), omgewisseld en CaptureView
+start opnieuw. Je instellingen blijven staan. Uitzetten: `"CheckForUpdates": false` in `settings.json`.
+
+Een nieuwe versie uitbrengen (vereist een ingelogde `gh`):
+
+```powershell
+.\release.ps1 -Version 1.1.0 -Notes "Wat er nieuw is"
+```
+
 ## Starten
 
 Start CaptureView via het Startmenu of de snelkoppeling op je bureaublad.
@@ -50,6 +64,7 @@ als je alleen het CaptureView-venster deelt.
 | 1 | Venster op ware grootte (1920 × 1080) |
 | Esc | Paneel sluiten / volledig scherm uit |
 | Ctrl+R | Opnieuw verbinden |
+| U | Update installeren (als die er is) |
 | Ctrl+W / Ctrl+Q | Afsluiten |
 
 Slepen kan overal in het venster, en vergroten of verkleinen kan aan de randen
