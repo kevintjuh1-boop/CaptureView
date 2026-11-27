@@ -21,12 +21,12 @@ static class SyncProbe
     {
         long sum = 0; int n = 0;
         byte* p = (byte*)data;
-        for (int y = height / 16; y < height; y += height / 16)
-            for (int x = width / 16; x < width; x += width / 16)
+        // Midden van het beeld (waar sync-testvideo's hun flits of klok tonen).
+        for (int y = height * 3 / 10; y < height * 7 / 10; y += height / 40)
+            for (int x = width * 4 / 10; x < width * 6 / 10; x += width / 60)
             { sum += p[(long)y * pitch + x * step]; n++; }
         int luma = (int)(sum / Math.Max(n, 1));
-        if (!_flashOn && _prevLuma >= 0 && luma - _prevLuma > 50) { _flashOn = true; Log.Write($"SYNC flits {NowMs:0.0} luma {_prevLuma}->{luma}"); }
-        else if (_flashOn && luma < _prevLuma - 30) _flashOn = false;
+        if (_prevLuma >= 0 && luma - _prevLuma > 30) Log.Write($"SYNC flits {NowMs:0.0} luma {_prevLuma}->{luma}");
         _prevLuma = luma;
     }
 
