@@ -12,6 +12,8 @@ sealed class MainForm : Form
     VideoRenderer? _renderer;
     VideoCapture? _capture;
     AudioPassthrough? _audio;
+    ReplayBuffer? _ring;
+    ReplayPlayer? _replay;
     readonly StatusOverlay _overlay = new();
     readonly SettingsPanel _panel = new();
     readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 250 };
@@ -57,8 +59,7 @@ sealed class MainForm : Form
         _panel.VolumeChanged += v => { if (_audio != null) _audio.Volume = v; _settings.Volume = v; };
         _panel.DelayChanged += d => { if (_audio != null) _audio.DelayMs = d; _settings.AudioDelayMs = d; _settings.Save(); };
         _panel.ReconnectClicked += () => { _capture?.Reconnect(); _audio?.Restart(); };
-        _panel.UpdateClicked += () => _ = InstallUpdate();
-        _updater.Changed += () => BeginInvokeSafe(() =>
+        _panel.UpdateClicked += () => _ = InstallUpdate();        _updater.Changed += () => BeginInvokeSafe(() =>
         {
             UpdateUi();
             if (_updater.Available != null && !_overlay.Visible) ShowOverlay(); // eenmalig zichtbaar maken
@@ -103,6 +104,18 @@ sealed class MainForm : Form
 
         _audio = new AudioPassthrough(() => _settings.AudioDevice, _settings.Volume, _settings.Muted, _settings.AudioDelayMs);
         _audio.StatusChanged += () => BeginInvokeSafe(UpdateUi);
+
+        if (_settings.ReplayEnabled)
+        {
+            _ring = new ReplayBuffer(Math.Max(20, _settings.ReplaySeconds + 6));
+            _renderer.EnableReplay(_ring);
+            _audio.Ring = _ring;
+            _replay = new ReplayPlayer(_renderer, _ring, _audio)
+            {
+                Seconds = Math.Clamp(_settings.ReplaySeconds, 3, 14),
+                Speed = Math.Clamp(_settings.ReplaySpeed, 0.25, 1),
+            };        }
+        if (_settings.GlobalHotkeys) RegisterHotkeys();
 
         _overlay.Owner = this;
         _panel.Owner = this;
@@ -206,8 +219,7 @@ sealed class MainForm : Form
     {
         if (!IsHandleCreated) return;
         var origin = PointToScreen(Point.Empty);
-        _overlay.Location = new Point(origin.X + 14, origin.Y + ClientSize.Height - _overlay.Height - 14);
-    }
+        _overlay.Location = new Point(origin.X + 14, origin.Y + ClientSize.Height - _overlay.Height - 14);    }
 
     // ---------- toetsen ----------
 
@@ -245,7 +257,8 @@ sealed class MainForm : Form
                 _capture?.Reconnect(); _audio?.Restart(); return true;
             case Keys.U:
                 _ = InstallUpdate(); return true;
-            case Keys.Control | Keys.W:
+            case Keys.R:
+                _replay?.Toggle(); return true;            case Keys.Control | Keys.W:
             case Keys.Control | Keys.Q:
                 Close(); return true;
         }
@@ -341,6 +354,24 @@ sealed class MainForm : Form
         if (e.Button == MouseButtons.Right) ToggleSettings();
     }
 
+    // ---------- globale sneltoetsen ----------
+
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    const int WM_HOTKEY = 0x312, HotkeyReplay = 1;
+    const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_NOREPEAT = 0x4000;
+
+    void RegisterHotkeys()
+    {
+        if (_replay != null && !RegisterHotKey(Handle, HotkeyReplay, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.R))
+            Log.Write("Ctrl+Alt+R is al in gebruik door een ander programma");
+    }
+
+    void OnHotkey(int id)
+    {
+        if (id == HotkeyReplay) _replay?.Toggle();
+    }
+
     const int WM_NCHITTEST = 0x84, WM_NCLBUTTONDBLCLK = 0xA3, WM_NCRBUTTONUP = 0xA5, WM_NCRBUTTONDOWN = 0xA4,
               WM_SIZING = 0x214, WM_ERASEBKGND = 0x14, WM_NCMOUSEMOVE = 0xA0, WM_CONTEXTMENU = 0x7B;
     const int HTCLIENT = 1, HTCAPTION = 2, HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14,
@@ -352,6 +383,9 @@ sealed class MainForm : Form
         {
             case WM_ERASEBKGND:
                 m.Result = 1;
+                return;
+            case WM_HOTKEY:
+                OnHotkey(m.WParam.ToInt32());
                 return;
             case WM_NCHITTEST:
                 if (_fullscreen) { m.Result = HTCLIENT; return; }
@@ -449,6 +483,7 @@ sealed class MainForm : Form
         }
         _settings.Save();
         RestoreCursor();
+        UnregisterHotKey(Handle, HotkeyReplay);        _replay?.Cancel();
         _audio?.Dispose();
         _capture?.Dispose();
         _renderer?.Dispose();

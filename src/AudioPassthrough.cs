@@ -23,6 +23,10 @@ public sealed class AudioPassthrough : IDisposable
     WasapiOut? _output;
     BufferedWaveProvider? _buffer;
     VolumeSampleProvider? _volume;
+    ReplayMixer? _mixer;
+
+    /// <summary>Ringbuffer voor de herhaling (null = niet bijhouden).</summary>
+    public ReplayBuffer? Ring { get; set; }
     volatile bool _failed = true;
     bool _disposed;
     float _level = 1f;
@@ -130,7 +134,8 @@ public sealed class AudioPassthrough : IDisposable
         _discard = new byte[format.AverageBytesPerSecond];
         PrefillSilence();
 
-        _volume = new VolumeSampleProvider(_buffer.ToSampleProvider());
+        _mixer = new ReplayMixer(_buffer.ToSampleProvider());
+        _volume = new VolumeSampleProvider(_mixer);
         ApplyVolume();
 
         var renderDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
@@ -154,6 +159,7 @@ public sealed class AudioPassthrough : IDisposable
         var buf = _buffer;
         if (buf == null) return;
         buf.AddSamples(e.Buffer, 0, e.BytesRecorded);
+        if (Ring != null) FeedRing(buf.WaveFormat, e);
         if (buf.WaveFormat.Encoding == WaveFormatEncoding.IeeeFloat || buf.WaveFormat is WaveFormatExtensible) TrackPeak(e);
         if (SyncProbe.Enabled && buf.WaveFormat.BitsPerSample == 32)
             SyncProbe.Audio(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded)),
@@ -170,6 +176,42 @@ public sealed class AudioPassthrough : IDisposable
             if (drop > 0) buf.Read(_discard.AsSpan(0, Math.Min(drop, _discard.Length)));
         }
     }
+
+    void FeedRing(WaveFormat f, WaveInEventArgs e)
+    {
+        int ch = f.Channels;
+        float[] samples;
+        if (f.BitsPerSample == 32 && (f.Encoding == WaveFormatEncoding.IeeeFloat || f.Encoding == WaveFormatEncoding.Extensible))
+        {
+            samples = new float[e.BytesRecorded / 4];
+            Buffer.BlockCopy(e.Buffer, 0, samples, 0, samples.Length * 4);
+        }
+        else if (f.BitsPerSample == 16)
+        {
+            var s16 = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, e.BytesRecorded));
+            samples = new float[s16.Length];
+            for (int i = 0; i < s16.Length; i++) samples[i] = s16[i] / 32768f;
+        }
+        else return;
+        if (samples.Length < ch) return;
+        long now = MfExtra.Now100ns();
+        long start = now - (long)(samples.Length / ch) * 10_000_000 / f.SampleRate;
+        Ring!.AddAudio(start, samples, f.SampleRate, ch);
+        SampleTap?.Invoke(samples, ch, f.SampleRate, start);
+    }
+
+    /// <summary>Elk stuk binnenkomend geluid als float (voor de hoogtepunt-detectie). Capture-thread.</summary>
+    public event Action<float[], int, int, long>? SampleTap;
+
+    /// <summary>Herhaling: live geluid vervaagt, het buffergeluid speelt op <paramref name="speed"/> en zachter.</summary>
+    public void StartReplay(float[] data, int rate, int channels, double speed, float gain)
+    {
+        var m = _mixer;
+        if (m != null) m.Start(data, rate, channels, speed, gain);
+    }
+
+    /// <summary>Herhaling klaar: buffergeluid uit, live komt rustig terug.</summary>
+    public void EndReplay() => _mixer?.Stop();
 
     MMDevice? _renderDevice;
     float _peak;
@@ -222,7 +264,7 @@ public sealed class AudioPassthrough : IDisposable
         try { _capture?.Dispose(); } catch { }
         try { _output?.Stop(); } catch { }
         try { _output?.Dispose(); } catch { }
-        _capture = null; _output = null; _buffer = null; _volume = null;
+        _capture = null; _output = null; _buffer = null; _volume = null; _mixer = null;
     }
 
     /// <summary>Opnieuw opbouwen, bijvoorbeeld na het wisselen van het standaard-uitvoerapparaat.</summary>

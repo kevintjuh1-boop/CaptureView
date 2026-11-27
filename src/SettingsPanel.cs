@@ -196,7 +196,7 @@ sealed class SettingsPanel : Form
         // Sneltoetsen
         int ky = _reconnectRect.Bottom + 22;
         using (var sep = new Pen(Theme.Border)) g.DrawLine(sep, Pad, ky - 10, W - Pad, ky - 10);
-        (string k, string d)[] keys = [("F11", "volledig scherm"), ("M", "geluid"), ("S", "statusbalk"), ("Tab", "dit paneel"), ("1", "ware grootte"), ("Esc", "terug")];
+        (string k, string d)[] keys = [("F11", "volledig scherm"), ("M", "geluid"), ("S", "statusbalk"), ("Tab", "dit paneel"), ("1", "ware grootte"), ("R", "nog een keer"), ("Esc", "terug")];
         float kx = Pad; float row = ky;
         foreach (var (k, d) in keys)
         {

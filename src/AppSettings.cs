@@ -29,6 +29,13 @@ public sealed class AppSettings
     public bool CheckForUpdates { get; set; } = true;
     public bool Fullscreen { get; set; }
 
+    /// <summary>"Nog een keer": laatste seconden in het geheugen bijhouden (NVENC) en op R vertraagd afspelen.</summary>
+    public bool ReplayEnabled { get; set; } = true;
+    public double ReplaySeconds { get; set; } = 10;
+    public double ReplaySpeed { get; set; } = 0.5;
+    /// <summary>Ctrl+Alt+R werkt ook als CaptureView niet de focus heeft.</summary>
+    public bool GlobalHotkeys { get; set; } = true;
+
     static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CaptureView", "settings.json");
 

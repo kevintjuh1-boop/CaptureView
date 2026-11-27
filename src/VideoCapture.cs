@@ -291,6 +291,7 @@ public sealed class VideoCapture : IDisposable
             }
 
             _width = mode.Width; _height = mode.Height;
+            _owner._renderer.SetVideoRate((int)mode.FpsNum, (int)mode.FpsDen);
             _defaultPitch = _layout == PixelLayout.NV12 ? _width : _width * 2;
             Interlocked.Exchange(ref _owner._lastFrameTicks, 0);
             _owner._measuredFps = 0;

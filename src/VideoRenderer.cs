@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using Vortice.Direct2D1;
+using FeatureLevel = Vortice.Direct3D.FeatureLevel;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -39,6 +42,23 @@ public sealed unsafe class VideoRenderer : IDisposable
     bool _hasFrame;
 
     int _outW, _outH;
+
+    // Herhaling: encoder-aftakking van het live beeld en de overlay (Direct2D op de backbuffer)
+    ReplayBuffer? _ring;
+    H264Encoder? _encoder;
+    bool _encoderPending, _encoderFailed;
+    int _fpsNum = 60, _fpsDen = 1;
+    bool _replayMode;
+    ReplayOverlay? _overlay;
+    ID2D1Factory1? _d2dFactory;
+    ID2D1Device? _d2dDevice;
+    ID2D1DeviceContext? _dc;
+    ID2D1Bitmap1? _target;
+    ID3D11Texture2D? _freezeTex;
+    ID2D1Bitmap1? _freezeBmp;
+    bool _captureFreeze;
+    static readonly Stopwatch Clock = Stopwatch.StartNew();
+    public static double Now => Clock.Elapsed.TotalSeconds;
 
     public string AdapterName { get; }
 
@@ -94,6 +114,8 @@ public sealed unsafe class VideoRenderer : IDisposable
 
     void ReleaseTargets()
     {
+        if (_dc != null) _dc.Target = null;
+        _target?.Dispose(); _target = null;
         _outputView?.Dispose(); _outputView = null;
         _rtv?.Dispose(); _rtv = null;
         _backBuffer?.Dispose(); _backBuffer = null;
@@ -130,6 +152,7 @@ public sealed unsafe class VideoRenderer : IDisposable
     {
         lock (_lock)
         {
+            if (_replayMode) return; // de herhaling loopt gewoon door uit de buffer
             _hasFrame = false;
             ClearAndPresent();
         }
@@ -225,37 +248,225 @@ public sealed unsafe class VideoRenderer : IDisposable
         for (int i = 0; i < _staging.Length; i++) { _staging[i]?.Dispose(); _staging[i] = null; }
     }
 
-    /// <summary>Upload een frame (ruwe NV12/YUY2 bytes) en laat het meteen zien.</summary>
+    /// <summary>
+    /// Upload een frame (ruwe NV12/YUY2 bytes) en laat het meteen zien. Tijdens een herhaling wordt het
+    /// live frame alleen nog doorgegeven aan de encoder (de buffer blijft vers), niet getoond.
+    /// </summary>
     public void PresentFrame(IntPtr data, int pitch, int width, int height, PixelLayout layout)
     {
+        long time = MfExtra.Now100ns();
         lock (_lock)
         {
             EnsureInput(width, height, layout);
-            var staging = _staging[_stagingIndex]!;
-            _stagingIndex = (_stagingIndex + 1) % _staging.Length;
-
-            var mapped = _ctx.Map(staging, 0, MapMode.Write, Vortice.Direct3D11.MapFlags.None);
-            try
-            {
-                byte* dst = (byte*)mapped.DataPointer;
-                byte* src = (byte*)data;
-                int dstPitch = (int)mapped.RowPitch;
-                if (layout == PixelLayout.NV12)
-                {
-                    CopyRows(dst, dstPitch, src, pitch, width, height);                       // Y
-                    CopyRows(dst + dstPitch * height, dstPitch, src + pitch * height, pitch, width, height / 2); // UV
-                }
-                else
-                {
-                    CopyRows(dst, dstPitch, src, pitch, width * 2, height);
-                }
-            }
-            finally { _ctx.Unmap(staging, 0); }
-
+            var staging = Upload(data, pitch, width, height, layout, height);
+            if (_encoder != null && _encoder.Width == width && _encoder.Height == height) _encoder.Submit(_ctx, staging, time);
+            else if (layout == PixelLayout.NV12) StartEncoder(width, height);
+            if (_replayMode) return;
             _ctx.CopyResource(_input!, staging);
             _hasFrame = true;
             BltAndPresent();
         }
+    }
+
+    ID3D11Texture2D Upload(IntPtr data, int pitch, int width, int height, PixelLayout layout, int planeHeight)
+    {
+        var staging = _staging[_stagingIndex]!;
+        _stagingIndex = (_stagingIndex + 1) % _staging.Length;
+        var mapped = _ctx.Map(staging, 0, MapMode.Write, Vortice.Direct3D11.MapFlags.None);
+        try
+        {
+            byte* dst = (byte*)mapped.DataPointer;
+            byte* src = (byte*)data;
+            int dstPitch = (int)mapped.RowPitch;
+            if (layout == PixelLayout.NV12)
+            {
+                CopyRows(dst, dstPitch, src, pitch, width, height);                                          // Y
+                CopyRows(dst + dstPitch * height, dstPitch, src + (long)pitch * planeHeight, pitch, width, height / 2); // UV
+            }
+            else
+            {
+                CopyRows(dst, dstPitch, src, pitch, width * 2, height);
+            }
+        }
+        finally { _ctx.Unmap(staging, 0); }
+        return staging;
+    }
+
+    // ---------- herhaling ----------
+
+    /// <summary>Zet de ringbuffer aan (null = uit). De encoder start vanzelf bij het eerstvolgende NV12-frame.</summary>
+    public void EnableReplay(ReplayBuffer? ring)
+    {
+        H264Encoder? old;
+        lock (_lock)
+        {
+            _ring = ring;
+            old = _encoder; _encoder = null;
+            _encoderFailed = false;
+        }
+        if (old != null) Task.Run(old.Dispose);
+    }
+
+    /// <summary>Nieuwe verbinding/stand: encoder opnieuw opzetten met de juiste fps, buffer wissen.</summary>
+    public void SetVideoRate(int fpsNum, int fpsDen)
+    {
+        H264Encoder? old;
+        lock (_lock)
+        {
+            _fpsNum = Math.Max(1, fpsNum); _fpsDen = Math.Max(1, fpsDen);
+            old = _encoder; _encoder = null;
+            _encoderFailed = false;
+            _ring?.ClearVideo();
+        }
+        if (old != null) Task.Run(old.Dispose);
+    }
+
+    public bool ReplayAvailable { get { lock (_lock) return _encoder != null && _ring?.SequenceHeader != null; } }
+
+    void StartEncoder(int w, int h)
+    {
+        if (_ring == null || _encoderPending || _encoderFailed) return;
+        _encoderPending = true;
+        var ring = _ring;
+        int num = _fpsNum, den = _fpsDen;
+        Task.Run(() =>
+        {
+            // Opstarten kost even (driver laden): buiten de lock, zodat het live beeld doorloopt.
+            ring.Width = w; ring.Height = h; ring.FpsNum = num; ring.FpsDen = den;
+            int bitrate = h >= 1000 ? 16_000_000 : h >= 700 ? 10_000_000 : 6_000_000;
+            var enc = H264Encoder.TryCreate(_device, w, h, num, den, ring, bitrate);
+            H264Encoder? discard = null;
+            lock (_lock)
+            {
+                _encoderPending = false;
+                if (enc == null) _encoderFailed = true;
+                else if (_ring != ring || _inW != w || _inH != h || _fpsNum != num) discard = enc;
+                else { discard = _encoder; _encoder = enc; }
+            }
+            discard?.Dispose();
+        });
+    }
+
+    /// <summary>Herhaling begint: live frames worden niet meer getoond, de overlay gaat aan.</summary>
+    public void BeginReplay(ReplayOverlay overlay)
+    {
+        lock (_lock)
+        {
+            _replayMode = true;
+            SetOverlay(overlay);
+        }
+    }
+
+    void SetOverlay(ReplayOverlay? overlay)
+    {
+        if (!ReferenceEquals(_overlay, overlay)) _overlay?.Dispose();
+        _overlay = overlay;
+    }
+
+    /// <summary>Upload een gedecodeerd herhaal-frame (NV12, UV-vlak op pitch × planeHeight).</summary>
+    public void UploadReplayFrame(IntPtr data, int pitch, int width, int height, int planeHeight)
+    {
+        lock (_lock)
+        {
+            if (!_replayMode) return;
+            EnsureInput(width, height, PixelLayout.NV12);
+            var staging = Upload(data, pitch, width, height, PixelLayout.NV12, planeHeight);
+            _ctx.CopyResource(_input!, staging);
+            _hasFrame = true;
+        }
+    }
+
+    /// <summary>Tekent het huidige herhaal-frame met overlay (de herhaal-thread roept dit ~60× per s aan).</summary>
+    public void RenderReplay()
+    {
+        lock (_lock)
+        {
+            if (_replayMode && _hasFrame) BltAndPresent();
+        }
+    }
+
+    /// <summary>
+    /// Terug naar live: het laatste herhaal-frame wordt bevroren (kopie van de backbuffer) en vervaagt
+    /// over de eerstvolgende live frames heen.
+    /// </summary>
+    public void EndReplay(double fadeSeconds)
+    {
+        lock (_lock)
+        {
+            if (!_replayMode) return;
+            if (_hasFrame && _overlay != null)
+            {
+                _captureFreeze = true;
+                BltAndPresent();
+                _captureFreeze = false;
+            }
+            _replayMode = false;
+            _overlay?.BeginFade(Now, fadeSeconds);
+        }
+    }
+
+    bool EnsureD2D()
+    {
+        if (_dc == null)
+        {
+            try
+            {
+                _d2dFactory = D2D1.D2D1CreateFactory<ID2D1Factory1>(FactoryType.MultiThreaded, DebugLevel.None);
+                using var dxgi = _device.QueryInterface<IDXGIDevice>();
+                _d2dDevice = _d2dFactory.CreateDevice(dxgi);
+                _dc = _d2dDevice.CreateDeviceContext(DeviceContextOptions.None);
+                _dc.UnitMode = UnitMode.Pixels;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Direct2D starten mislukt: " + ex.Message);
+                return false;
+            }
+        }
+        if (_target == null && _backBuffer != null)
+        {
+            using var surface = _backBuffer.QueryInterface<IDXGISurface>();
+            _target = _dc.CreateBitmapFromDxgiSurface(surface, new BitmapProperties1(
+                new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Ignore), 96, 96,
+                BitmapOptions.Target | BitmapOptions.CannotDraw));
+        }
+        return _target != null;
+    }
+
+    void DrawOverlay()
+    {
+        var overlay = _overlay;
+        if (overlay == null || !EnsureD2D()) return;
+        bool active;
+        _dc!.Target = _target;
+        _dc.BeginDraw();
+        try { active = overlay.Draw(_dc, _freezeBmp, _outW, _outH, Now); }
+        catch (Exception ex) { Log.Write("overlay: " + ex.Message); active = false; }
+        finally { _dc.EndDraw(); _dc.Target = null; }
+
+        if (_captureFreeze) CaptureFreeze();
+        else if (!active && !_replayMode)
+        {
+            SetOverlay(null);
+            _freezeBmp?.Dispose(); _freezeBmp = null;
+            _freezeTex?.Dispose(); _freezeTex = null;
+        }
+    }
+
+    void CaptureFreeze()
+    {
+        if (_backBuffer == null || _dc == null) return;
+        _freezeBmp?.Dispose(); _freezeBmp = null;
+        _freezeTex?.Dispose();
+        _freezeTex = _device.CreateTexture2D(new Texture2DDescription
+        {
+            Width = (uint)_outW, Height = (uint)_outH, MipLevels = 1, ArraySize = 1, Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+        });
+        _ctx.CopyResource(_freezeTex, _backBuffer);
+        using var surface = _freezeTex.QueryInterface<IDXGISurface>();
+        _freezeBmp = _dc.CreateBitmapFromDxgiSurface(surface, new BitmapProperties1(
+            new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Ignore), 96, 96, BitmapOptions.None));
     }
 
     static void CopyRows(byte* dst, int dstPitch, byte* src, int srcPitch, int rowBytes, int rows)
@@ -293,6 +504,7 @@ public sealed unsafe class VideoRenderer : IDisposable
 
         var stream = new VideoProcessorStream { Enable = true, InputSurface = _inputView };
         _videoContext.VideoProcessorBlt(_vp, _outputView!, 0, 1, [stream]).CheckError();
+        if (_overlay != null) DrawOverlay();
         DoPresent();
     }
 
@@ -306,10 +518,16 @@ public sealed unsafe class VideoRenderer : IDisposable
 
     public void Dispose()
     {
+        H264Encoder? enc;
+        lock (_lock) { enc = _encoder; _encoder = null; _ring = null; }
+        enc?.Dispose();
         lock (_lock)
         {
+            SetOverlay(null);
+            _freezeBmp?.Dispose(); _freezeTex?.Dispose();
             ReleaseInput();
             ReleaseTargets();
+            _dc?.Dispose(); _d2dDevice?.Dispose(); _d2dFactory?.Dispose();
             _swapChain.Dispose();
             _videoContext.Dispose();
             _videoDevice.Dispose();
