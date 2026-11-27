@@ -11,6 +11,7 @@ sealed class SettingsPanel : Form
     public event Action<float>? VolumeChanged;
     public event Action<int>? DelayChanged;
     public event Action? ReconnectClicked;
+    public event Action? UpdateClicked;
 
     const int W = 400;
     const int Pad = 20;
@@ -37,7 +38,9 @@ sealed class SettingsPanel : Form
     readonly Font _icon = Theme.IconFont(14f);
     readonly Font _kbd = Theme.SansFont(11.5f);
 
-    Rectangle _closeRect, _listRect, _muteRect, _volRect, _delayRect, _reconnectRect;
+    Rectangle _closeRect, _listRect, _muteRect, _volRect, _delayRect, _reconnectRect, _updateRect;
+    string _updateLabel = "";
+    bool _updateClickable, _hoverUpdate;
 
     public SettingsPanel()
     {
@@ -87,6 +90,15 @@ sealed class SettingsPanel : Form
         if (changed) Invalidate();
     }
 
+    /// <summary>Versieregel, of de knop "Bijwerken naar x" als clickable.</summary>
+    public void SetUpdate(string label, bool clickable)
+    {
+        if (label == _updateLabel && clickable == _updateClickable) return;
+        _updateLabel = label; _updateClickable = clickable;
+        if (!clickable) _hoverUpdate = false;
+        Invalidate();
+    }
+
     int RowCount => _modes.Count + 1;
 
     void Layout2()
@@ -103,6 +115,7 @@ sealed class SettingsPanel : Form
         _volRect = new Rectangle(Pad, y, W - 2 * Pad, 40); y += 48;
         _delayRect = new Rectangle(Pad, y, W - 2 * Pad, 40); y += 56;
         _reconnectRect = new Rectangle(Pad, y, 160, 32);
+        _updateRect = new Rectangle(W - Pad - 190, y, 190, 32);
         y += 32 + 20;
         y += 78;                                  // sneltoetsen
         Height = y;
@@ -163,6 +176,22 @@ sealed class SettingsPanel : Form
         var lbl = "Opnieuw verbinden";
         var ls = g.MeasureString(lbl, _body);
         g.DrawString(lbl, _body, text, _reconnectRect.X + (_reconnectRect.Width - ls.Width) / 2, _reconnectRect.Y + (_reconnectRect.Height - ls.Height) / 2);
+
+        // Versie / bijwerken
+        if (_updateLabel.Length > 0)
+        {
+            var uf = _updateClickable ? _body : _small;
+            var us = g.MeasureString(_updateLabel, uf);
+            if (_updateClickable)
+            {
+                using var path = Theme.RoundRect(_updateRect, 6);
+                using var bg = new SolidBrush(_hoverUpdate ? Theme.Accent : Theme.AccentSoft);
+                g.FillPath(bg, path);
+            }
+            float ux = _updateClickable ? _updateRect.X + (_updateRect.Width - us.Width) / 2 : _updateRect.Right - us.Width;
+            using var ub = new SolidBrush(_updateClickable ? (_hoverUpdate ? Theme.Background : Theme.Accent) : Theme.TextFaint);
+            g.DrawString(_updateLabel, uf, ub, ux, _updateRect.Y + (_updateRect.Height - us.Height) / 2);
+        }
 
         // Sneltoetsen
         int ky = _reconnectRect.Bottom + 22;
@@ -287,12 +316,13 @@ sealed class SettingsPanel : Form
         if (_drag != null) { DragTo(e.X); return; }
         int row = RowAt(e.Location);
         bool hc = _closeRect.Contains(e.Location), hr = _reconnectRect.Contains(e.Location);
-        if (row != _hoverRow || hc != _hoverClose || hr != _hoverReconnect)
+        bool hu = _updateClickable && _updateRect.Contains(e.Location);
+        if (row != _hoverRow || hc != _hoverClose || hr != _hoverReconnect || hu != _hoverUpdate)
         {
-            _hoverRow = row; _hoverClose = hc; _hoverReconnect = hr;
+            _hoverRow = row; _hoverClose = hc; _hoverReconnect = hr; _hoverUpdate = hu;
             Invalidate();
         }
-        bool clickable = row != -2 || hc || hr || _muteRect.Contains(e.Location) || SliderHit(e.Location) != null;
+        bool clickable = row != -2 || hc || hr || hu || _muteRect.Contains(e.Location) || SliderHit(e.Location) != null;
         Cursor = clickable ? Cursors.Hand : Cursors.Default;
     }
 
@@ -316,6 +346,7 @@ sealed class SettingsPanel : Form
         if (e.Button != MouseButtons.Left) return;
         if (_closeRect.Contains(e.Location)) { Hide(); return; }
         if (_reconnectRect.Contains(e.Location)) { ReconnectClicked?.Invoke(); return; }
+        if (_updateClickable && _updateRect.Contains(e.Location)) { UpdateClicked?.Invoke(); return; }
         if (_muteRect.Contains(e.Location)) { _muted = !_muted; MuteChanged?.Invoke(_muted); Invalidate(); return; }
         var s = SliderHit(e.Location);
         if (s != null) { _drag = s; Capture = true; DragTo(e.X); return; }

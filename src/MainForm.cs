@@ -15,6 +15,7 @@ sealed class MainForm : Form
     readonly StatusOverlay _overlay = new();
     readonly SettingsPanel _panel = new();
     readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 250 };
+    readonly Updater _updater = new();
     IReadOnlyList<VideoMode> _modes = [];
     string _deviceName = "";
     bool _fullscreen;
@@ -56,7 +57,13 @@ sealed class MainForm : Form
         _panel.VolumeChanged += v => { if (_audio != null) _audio.Volume = v; _settings.Volume = v; };
         _panel.DelayChanged += d => { if (_audio != null) _audio.DelayMs = d; _settings.AudioDelayMs = d; _settings.Save(); };
         _panel.ReconnectClicked += () => { _capture?.Reconnect(); _audio?.Restart(); };
-        _panel.KeyDown += (_, e) => { if (HandleKey(e.KeyData)) e.Handled = true; };
+        _panel.UpdateClicked += () => _ = InstallUpdate();
+        _updater.Changed += () => BeginInvokeSafe(() =>
+        {
+            UpdateUi();
+            if (_updater.Available != null && !_overlay.Visible) ShowOverlay(); // eenmalig zichtbaar maken
+        });
+        _panel.KeyDown +=(_, e) => { if (HandleKey(e.KeyData)) e.Handled = true; };
         _panel.VisibleChanged += (_, _) => { if (!_panel.Visible) _settings.Save(); };
         _overlay.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) ToggleSettings(); };
 
@@ -103,6 +110,13 @@ sealed class MainForm : Form
         UpdateUi();
         if (_settings.StatusBarVisible) ShowOverlay();
         _uiTimer.Start();
+        if (_settings.CheckForUpdates) _ = Task.Run(async () => { await Task.Delay(3000); await _updater.CheckAsync(); });
+    }
+
+    async Task InstallUpdate()
+    {
+        if (_updater.Available == null || _updater.Busy) return;
+        if (await _updater.InstallAsync()) Close();
     }
 
     void BeginInvokeSafe(Action a)
@@ -158,6 +172,10 @@ sealed class MainForm : Form
         }
         else
             items.Add(new(Theme.IconVolume, Theme.TextMuted, Icon: true));
+        if (_updater.State.Length > 0)
+            items.Add(new(_updater.State, _updater.Busy ? Theme.Accent : Theme.Warn));
+        else if (_updater.Available != null)
+            items.Add(new($"Update {_updater.Available.ToString(3)}  ·  U", Theme.Accent));
         items.Add(new("Tab  instellingen", Theme.TextFaint));
         _overlay.SetContent(dot, pulse, items.ToArray());
         PositionOverlay();
@@ -165,6 +183,9 @@ sealed class MainForm : Form
         string activeKey = st.Mode?.Key ?? "";
         _panel.SetState(_settings.VideoMode, activeKey, label, _audio.IsRunning ? (_audio.DeviceName ?? "") : _audio.Status,
             _audio.Muted, _audio.Volume, _audio.DelayMs);
+        if (_updater.Busy) _panel.SetUpdate(_updater.State, false);
+        else if (_updater.Available != null) _panel.SetUpdate($"Bijwerken naar {_updater.Available.ToString(3)}", true);
+        else _panel.SetUpdate(_updater.State.Length > 0 ? _updater.State : $"Versie {Updater.Current.ToString(3)}", false);
 
         // Cursor verbergen in volledig scherm als de muis stilstaat
         if (_fullscreen && !_cursorHidden && (DateTime.Now - _lastMouseMove).TotalSeconds > 2 && !_panel.Visible
@@ -222,6 +243,8 @@ sealed class MainForm : Form
                 NativeSize(); return true;
             case Keys.Control | Keys.R:
                 _capture?.Reconnect(); _audio?.Restart(); return true;
+            case Keys.U:
+                _ = InstallUpdate(); return true;
             case Keys.Control | Keys.W:
             case Keys.Control | Keys.Q:
                 Close(); return true;

@@ -1,0 +1,145 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace CaptureView;
+
+/// <summary>
+/// Kijkt op GitHub (Releases van kevintjuh1-boop/CaptureView) of er een nieuwere versie is,
+/// downloadt de nieuwe exe naast de huidige, wisselt ze om en start opnieuw.
+/// Een draaiende exe mag op Windows wel hernoemd worden, alleen niet overschreven.
+/// </summary>
+public sealed class Updater
+{
+    const string Repo = "kevintjuh1-boop/CaptureView";
+    const string AssetName = "CaptureView.exe";
+
+    public static Version Current { get; } = ReadVersion();
+    public Version? Available { get; private set; }
+    public string State { get; private set; } = "";   // "", "Downloaden… 40%", "Mislukt: …"
+    public bool Busy { get; private set; }
+    public event Action? Changed;
+
+    string? _downloadUrl;
+    long _size;
+    string? _sha256;
+
+    static Version ReadVersion()
+    {
+        var info = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+        int plus = info.IndexOf('+');
+        return Version.TryParse(plus > 0 ? info[..plus] : info, out var v) ? v : new Version(0, 0, 0);
+    }
+
+    static HttpClient NewClient()
+    {
+        var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("CaptureView-updater", Current.ToString(3)));
+        http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        return http;
+    }
+
+    /// <summary>Ruimt de oude exe van een vorige update op (die kon niet weg zolang hij draaide).</summary>
+    public static void CleanupOld() => Task.Run(async () =>
+    {
+        var old = OldPath();
+        for (int i = 0; i < 20 && old != null && File.Exists(old); i++)
+        {
+            try { File.Delete(old); }
+            catch { await Task.Delay(1000); } // oude versie is mogelijk nog aan het afsluiten
+        }
+    });
+
+    static string? ExePath() => Environment.ProcessPath;
+    static string? OldPath() => ExePath() is { } p ? Path.ChangeExtension(p, ".old.exe") : null;
+    static string? NewPath() => ExePath() is { } p ? Path.ChangeExtension(p, ".new.exe") : null;
+
+    public async Task CheckAsync()
+    {
+        try
+        {
+            using var http = NewClient();
+            using var resp = await http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+            if (!resp.IsSuccessStatusCode) { Log.Write($"Update-check: HTTP {(int)resp.StatusCode}"); return; }
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            var tag = root.GetProperty("tag_name").GetString() ?? "";
+            if (!Version.TryParse(tag.TrimStart('v', 'V'), out var latest)) return;
+
+            foreach (var asset in root.GetProperty("assets").EnumerateArray())
+            {
+                if (!string.Equals(asset.GetProperty("name").GetString(), AssetName, StringComparison.OrdinalIgnoreCase)) continue;
+                _downloadUrl = asset.GetProperty("browser_download_url").GetString();
+                _size = asset.GetProperty("size").GetInt64();
+                _sha256 = asset.TryGetProperty("digest", out var d) && d.GetString() is { } dg && dg.StartsWith("sha256:") ? dg[7..] : null;
+            }
+            Log.Write($"Update-check: huidig {Current.ToString(3)}, nieuwste {latest.ToString(3)}");
+            if (latest > Current && _downloadUrl != null)
+            {
+                Available = latest;
+                Changed?.Invoke();
+            }
+        }
+        catch (Exception ex) { Log.Write("Update-check mislukt: " + ex.Message); }
+    }
+
+    /// <summary>Downloaden, controleren, omwisselen. Geeft true als de nieuwe versie gestart is (dan moet dit programma sluiten).</summary>
+    public async Task<bool> InstallAsync()
+    {
+        if (Busy || _downloadUrl == null || ExePath() is not { } exe) return false;
+        Busy = true;
+        var newPath = NewPath()!;
+        var oldPath = OldPath()!;
+        try
+        {
+            SetState("Downloaden…");
+            using (var http = NewClient())
+            using (var resp = await http.GetAsync(_downloadUrl, HttpCompletionOption.ResponseHeadersRead))
+            {
+                resp.EnsureSuccessStatusCode();
+                await using var src = await resp.Content.ReadAsStreamAsync();
+                await using var dst = File.Create(newPath);
+                var buf = new byte[1 << 16];
+                long done = 0; int lastPct = -1, n;
+                while ((n = await src.ReadAsync(buf)) > 0)
+                {
+                    await dst.WriteAsync(buf.AsMemory(0, n));
+                    done += n;
+                    int pct = _size > 0 ? (int)(done * 100 / _size) : 0;
+                    if (pct / 5 != lastPct / 5) { lastPct = pct; SetState($"Downloaden… {pct}%"); }
+                }
+            }
+
+            var info = new FileInfo(newPath);
+            if (_size > 0 && info.Length != _size) throw new IOException($"download onvolledig ({info.Length} van {_size} bytes)");
+            if (_sha256 != null)
+            {
+                await using var fs = File.OpenRead(newPath);
+                var hash = Convert.ToHexString(await SHA256.HashDataAsync(fs));
+                if (!hash.Equals(_sha256, StringComparison.OrdinalIgnoreCase)) throw new IOException("controlegetal klopt niet");
+            }
+
+            SetState("Installeren…");
+            if (File.Exists(oldPath)) File.Delete(oldPath);
+            File.Move(exe, oldPath);
+            try { File.Move(newPath, exe); }
+            catch { File.Move(oldPath, exe); throw; }
+
+            Log.Write($"Update geïnstalleerd: {Current.ToString(3)} -> {Available?.ToString(3)}");
+            Process.Start(new ProcessStartInfo(exe, "--updated") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Update mislukt: " + ex);
+            try { if (File.Exists(newPath)) File.Delete(newPath); } catch { }
+            SetState("Bijwerken mislukt: " + ex.Message);
+            return false;
+        }
+        finally { Busy = false; }
+    }
+
+    void SetState(string s) { State = s; Changed?.Invoke(); }
+}

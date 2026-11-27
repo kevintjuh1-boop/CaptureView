@@ -6,7 +6,14 @@ static class Program
     static void Main(string[] args)
     {
         using var single = new Mutex(true, "CaptureView.SingleInstance", out bool first);
-        if (!first) return; // de kaart kan maar door één venster tegelijk gelezen worden
+        if (!first)
+        {
+            // Net bijgewerkt: de oude versie is nog aan het afsluiten, even wachten.
+            if (!args.Contains("--updated")) return; // de kaart kan maar door één venster tegelijk gelezen worden
+            try { if (!single.WaitOne(15000)) return; }
+            catch (AbandonedMutexException) { }
+        }
+        Updater.CleanupOld();
 
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();

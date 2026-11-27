@@ -11,7 +11,6 @@ static class SyncProbe
     public static readonly bool Enabled = Environment.GetEnvironmentVariable("CAPTUREVIEW_SYNC") == "1";
     static readonly Stopwatch Clock = Stopwatch.StartNew();
     static int _prevLuma = -1;
-    static bool _flashOn;
     static bool _beepOn;
     static double _lastBeepMs = -1000;
 

@@ -26,6 +26,7 @@ public sealed class AppSettings
     public int WindowY { get; set; } = int.MinValue;
     public int WindowWidth { get; set; } = 1280;
     public int WindowHeight { get; set; } = 720;
+    public bool CheckForUpdates { get; set; } = true;
     public bool Fullscreen { get; set; }
 
     static string FilePath => Path.Combine(
