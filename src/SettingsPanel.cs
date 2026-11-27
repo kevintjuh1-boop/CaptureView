@@ -16,7 +16,7 @@ sealed class SettingsPanel : Form
     const int W = 400;
     const int Pad = 20;
     const int RowH = 36;
-    const int MaxRows = 7;
+    const int MaxRows = 5;
 
     IReadOnlyList<VideoMode> _modes = [];
     string _selectedKey = "auto";
@@ -114,10 +114,15 @@ sealed class SettingsPanel : Form
         _muteRect = new Rectangle(Pad, y, W - 2 * Pad, 32); y += 40;
         _volRect = new Rectangle(Pad, y, W - 2 * Pad, 40); y += 48;
         _delayRect = new Rectangle(Pad, y, W - 2 * Pad, 40); y += 56;
+        y += 28;                                  // sectiekop hoogtepunten
+        _hlRect = new Rectangle(Pad, y, W - 2 * Pad, 32); y += 40;
+        _sensRect = new Rectangle(Pad, y, W - 2 * Pad, 40); y += 48;
+        _clipsRect = new Rectangle(Pad, y, (W - 2 * Pad - 20) / 2, 40);
+        _diskRect = new Rectangle(_clipsRect.Right + 20, y, (W - 2 * Pad - 20) / 2, 40); y += 56;
         _reconnectRect = new Rectangle(Pad, y, 160, 32);
         _updateRect = new Rectangle(W - Pad - 190, y, 190, 32);
         y += 32 + 20;
-        y += 78;                                  // sneltoetsen
+        y += 104;                                 // sneltoetsen
         Height = y;
     }
 
@@ -164,6 +169,7 @@ sealed class SettingsPanel : Form
         DrawToggle(g, _muteRect, "Geluid afspelen", !_muted, text);
         DrawSlider(g, _volRect, "Volume", $"{Math.Round(_volume * 100)}%", _volume, text, muted);
         DrawSlider(g, _delayRect, "Geluid vertragen", _delay == 0 ? "uit" : $"{_delay} ms", _delay / 300f, text, muted);
+        DrawHighlights(g, text, muted);
 
         // Knop
         using (var path = Theme.RoundRect(_reconnectRect, 6))
@@ -196,7 +202,7 @@ sealed class SettingsPanel : Form
         // Sneltoetsen
         int ky = _reconnectRect.Bottom + 22;
         using (var sep = new Pen(Theme.Border)) g.DrawLine(sep, Pad, ky - 10, W - Pad, ky - 10);
-        (string k, string d)[] keys = [("F11", "volledig scherm"), ("M", "geluid"), ("S", "statusbalk"), ("Tab", "dit paneel"), ("1", "ware grootte"), ("R", "nog een keer"), ("Esc", "terug")];
+        (string k, string d)[] keys = [("F11", "volledig scherm"), ("M", "geluid"), ("S", "statusbalk"), ("Tab", "dit paneel"), ("1", "ware grootte"), ("R", "nog een keer"), ("B", "moment bewaren"), ("Esc", "terug")];
         float kx = Pad; float row = ky;
         foreach (var (k, d) in keys)
         {
@@ -322,7 +328,7 @@ sealed class SettingsPanel : Form
             _hoverRow = row; _hoverClose = hc; _hoverReconnect = hr; _hoverUpdate = hu;
             Invalidate();
         }
-        bool clickable = row != -2 || hc || hr || hu || _muteRect.Contains(e.Location) || SliderHit(e.Location) != null;
+        bool clickable = row != -2 || hc || hr || hu || _muteRect.Contains(e.Location) || _hlRect.Contains(e.Location) || SliderHit(e.Location) != null;
         Cursor = clickable ? Cursors.Hand : Cursors.Default;
     }
 
@@ -337,7 +343,47 @@ sealed class SettingsPanel : Form
     {
         var v = Rectangle.Inflate(new Rectangle(_volRect.X, _volRect.Y + 20, _volRect.Width, 20), 6, 4);
         var d = Rectangle.Inflate(new Rectangle(_delayRect.X, _delayRect.Y + 20, _delayRect.Width, 20), 6, 4);
-        return v.Contains(p) ? "vol" : d.Contains(p) ? "delay" : null;
+        if (v.Contains(p)) return "vol";
+        if (d.Contains(p)) return "delay";
+        foreach (var (name, r) in new[] { ("sens", _sensRect), ("clips", _clipsRect), ("disk", _diskRect) })
+            if (Rectangle.Inflate(new Rectangle(r.X, r.Y + 20, r.Width, 20), 6, 4).Contains(p)) return name;
+        return null;
+    }
+
+    // ---------- hoogtepunten ----------
+
+    public event Action<bool>? HighlightsToggled;
+    public event Action<int, int, int>? HighlightLimitsChanged; // gevoeligheid, max clips, schijf-MB
+    Rectangle _hlRect, _sensRect, _clipsRect, _diskRect;
+    bool _hlOn = true;
+    int _sens = 5, _maxClips = 20, _diskMb = 4000;
+    string _hlStatus = "";
+
+    public void SetHighlights(bool on, int sens, int maxClips, int diskMb, string status)
+    {
+        if (_drag == null) { _sens = sens; _maxClips = maxClips; _diskMb = diskMb; }
+        if (_hlOn == on && _hlStatus == status) return;
+        _hlOn = on; _hlStatus = status;
+        Invalidate();
+    }
+
+    static readonly int[] DiskSteps = [500, 1000, 2000, 4000, 8000, 16000, 32000];
+    static string DiskLabel(int mb) => mb >= 1000 ? $"{mb / 1000.0:0.#} GB" : $"{mb} MB";
+
+    void DrawHighlights(Graphics g, Brush text, Brush muted)
+    {
+        int y = _hlRect.Y - 28;
+        g.DrawString("Hoogtepunten", _section, text, Pad - 1, y);
+        if (_hlStatus.Length > 0)
+        {
+            var sz = g.MeasureString(_hlStatus, _small);
+            g.DrawString(_hlStatus, _small, muted, W - Pad - sz.Width, y + 3);
+        }
+        DrawToggle(g, _hlRect, "Automatisch bewaren", _hlOn, text);
+        DrawSlider(g, _sensRect, "Gevoeligheid", $"{_sens} / 10", (_sens - 1) / 9f, text, muted);
+        DrawSlider(g, _clipsRect, "Per sessie", $"max {_maxClips}", (_maxClips - 5) / 45f, text, muted);
+        int di = Math.Max(0, Array.IndexOf(DiskSteps, _diskMb));
+        DrawSlider(g, _diskRect, "Schijfruimte", DiskLabel(_diskMb), di / (float)(DiskSteps.Length - 1), text, muted);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -348,6 +394,7 @@ sealed class SettingsPanel : Form
         if (_reconnectRect.Contains(e.Location)) { ReconnectClicked?.Invoke(); return; }
         if (_updateClickable && _updateRect.Contains(e.Location)) { UpdateClicked?.Invoke(); return; }
         if (_muteRect.Contains(e.Location)) { _muted = !_muted; MuteChanged?.Invoke(_muted); Invalidate(); return; }
+        if (_hlRect.Contains(e.Location)) { _hlOn = !_hlOn; HighlightsToggled?.Invoke(_hlOn); Invalidate(); return; }
         var s = SliderHit(e.Location);
         if (s != null) { _drag = s; Capture = true; DragTo(e.X); return; }
         int row = RowAt(e.Location);
@@ -366,15 +413,19 @@ sealed class SettingsPanel : Form
     {
         base.OnMouseUp(e);
         if (_drag == "delay") DelayChanged?.Invoke(_delay);
+        if (_drag is "sens" or "clips" or "disk") HighlightLimitsChanged?.Invoke(_sens, _maxClips, _diskMb);
         _drag = null;
         Capture = false;
     }
 
     void DragTo(int x)
     {
-        var r = _drag == "vol" ? _volRect : _delayRect;
+        var r = _drag switch { "vol" => _volRect, "sens" => _sensRect, "clips" => _clipsRect, "disk" => _diskRect, _ => _delayRect };
         float f = Math.Clamp((x - r.X) / (float)r.Width, 0f, 1f);
         if (_drag == "vol") { _volume = f; VolumeChanged?.Invoke(f); }
+        else if (_drag == "sens") _sens = 1 + (int)Math.Round(f * 9);
+        else if (_drag == "clips") _maxClips = 5 + (int)Math.Round(f * 45);
+        else if (_drag == "disk") _diskMb = DiskSteps[(int)Math.Round(f * (DiskSteps.Length - 1))];
         else { _delay = (int)Math.Round(f * 300 / 5) * 5; }
         Invalidate();
     }

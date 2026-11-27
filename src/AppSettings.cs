@@ -33,6 +33,12 @@ public sealed class AppSettings
     public bool ReplayEnabled { get; set; } = true;
     public double ReplaySeconds { get; set; } = 10;
     public double ReplaySpeed { get; set; } = 0.5;
+    /// <summary>Automatische hoogtepunten (geluidspieken) als mp4 in Video's\CaptureView bewaren.</summary>
+    public bool HighlightsEnabled { get; set; } = true;
+    /// <summary>1 = alleen grote knallen … 10 = veel momenten.</summary>
+    public int HighlightSensitivity { get; set; } = 5;
+    public int HighlightMaxClips { get; set; } = 20;
+    public int HighlightMaxDiskMB { get; set; } = 4000;
     /// <summary>Ctrl+Alt+R werkt ook als CaptureView niet de focus heeft.</summary>
     public bool GlobalHotkeys { get; set; } = true;
 

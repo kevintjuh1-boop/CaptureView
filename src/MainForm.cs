@@ -14,6 +14,9 @@ sealed class MainForm : Form
     AudioPassthrough? _audio;
     ReplayBuffer? _ring;
     ReplayPlayer? _replay;
+    HighlightManager? _highlights;
+    readonly GameSession _session = new();
+    readonly ToastWindow _toast = new();
     readonly StatusOverlay _overlay = new();
     readonly SettingsPanel _panel = new();
     readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 250 };
@@ -59,7 +62,14 @@ sealed class MainForm : Form
         _panel.VolumeChanged += v => { if (_audio != null) _audio.Volume = v; _settings.Volume = v; };
         _panel.DelayChanged += d => { if (_audio != null) _audio.DelayMs = d; _settings.AudioDelayMs = d; _settings.Save(); };
         _panel.ReconnectClicked += () => { _capture?.Reconnect(); _audio?.Restart(); };
-        _panel.UpdateClicked += () => _ = InstallUpdate();        _updater.Changed += () => BeginInvokeSafe(() =>
+        _panel.UpdateClicked += () => _ = InstallUpdate();
+        _panel.HighlightsToggled += on => { _settings.HighlightsEnabled = on; _settings.Save(); UpdateUi(); };
+        _panel.HighlightLimitsChanged += (sens, clips, mb) =>
+        {
+            _settings.HighlightSensitivity = sens; _settings.HighlightMaxClips = clips; _settings.HighlightMaxDiskMB = mb;
+            _settings.Save();
+        };
+        _updater.Changed += () => BeginInvokeSafe(() =>
         {
             UpdateUi();
             if (_updater.Available != null && !_overlay.Visible) ShowOverlay(); // eenmalig zichtbaar maken
@@ -114,7 +124,13 @@ sealed class MainForm : Form
             {
                 Seconds = Math.Clamp(_settings.ReplaySeconds, 3, 14),
                 Speed = Math.Clamp(_settings.ReplaySpeed, 0.25, 1),
-            };        }
+            };
+            _highlights = new HighlightManager(_ring, _settings, _session);
+            _audio.SampleTap += _highlights.OnAudio;
+            _highlights.Saved += m => BeginInvokeSafe(() =>
+                Toast("Moment bewaard", $"{(m.Manual ? "handmatig" : "automatisch")}  ·  {m.Wall:HH:mm:ss}"));
+            _highlights.Skipped += reason => BeginInvokeSafe(() => Toast("Moment niet bewaard", reason, warn: true));
+        }
         if (_settings.GlobalHotkeys) RegisterHotkeys();
 
         _overlay.Owner = this;
@@ -196,6 +212,10 @@ sealed class MainForm : Form
         string activeKey = st.Mode?.Key ?? "";
         _panel.SetState(_settings.VideoMode, activeKey, label, _audio.IsRunning ? (_audio.DeviceName ?? "") : _audio.Status,
             _audio.Muted, _audio.Volume, _audio.DelayMs);
+        int saved;
+        lock (_session.Moments) saved = _session.Moments.Count(m => m.ClipPath != null);
+        _panel.SetHighlights(_settings.HighlightsEnabled, _settings.HighlightSensitivity, _settings.HighlightMaxClips,
+            _settings.HighlightMaxDiskMB, _highlights == null ? "uit" : saved == 0 ? "" : saved == 1 ? "1 bewaard" : $"{saved} bewaard");
         if (_updater.Busy) _panel.SetUpdate(_updater.State, false);
         else if (_updater.Available != null) _panel.SetUpdate($"Bijwerken naar {_updater.Available.ToString(3)}", true);
         else _panel.SetUpdate(_updater.State.Length > 0 ? _updater.State : $"Versie {Updater.Current.ToString(3)}", false);
@@ -219,7 +239,9 @@ sealed class MainForm : Form
     {
         if (!IsHandleCreated) return;
         var origin = PointToScreen(Point.Empty);
-        _overlay.Location = new Point(origin.X + 14, origin.Y + ClientSize.Height - _overlay.Height - 14);    }
+        _overlay.Location = new Point(origin.X + 14, origin.Y + ClientSize.Height - _overlay.Height - 14);
+        _toast.Reposition();
+    }
 
     // ---------- toetsen ----------
 
@@ -258,7 +280,10 @@ sealed class MainForm : Form
             case Keys.U:
                 _ = InstallUpdate(); return true;
             case Keys.R:
-                _replay?.Toggle(); return true;            case Keys.Control | Keys.W:
+                _replay?.Toggle(); return true;
+            case Keys.B:
+                _highlights?.MarkNow(); return true;
+            case Keys.Control | Keys.W:
             case Keys.Control | Keys.Q:
                 Close(); return true;
         }
@@ -358,18 +383,27 @@ sealed class MainForm : Form
 
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-    const int WM_HOTKEY = 0x312, HotkeyReplay = 1;
+    const int WM_HOTKEY = 0x312, HotkeyReplay = 1, HotkeyMark = 2;
     const uint MOD_ALT = 1, MOD_CONTROL = 2, MOD_NOREPEAT = 0x4000;
 
     void RegisterHotkeys()
     {
         if (_replay != null && !RegisterHotKey(Handle, HotkeyReplay, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.R))
             Log.Write("Ctrl+Alt+R is al in gebruik door een ander programma");
+        if (_highlights != null && !RegisterHotKey(Handle, HotkeyMark, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.B))
+            Log.Write("Ctrl+Alt+B is al in gebruik door een ander programma");
     }
 
     void OnHotkey(int id)
     {
         if (id == HotkeyReplay) _replay?.Toggle();
+        else if (id == HotkeyMark) _highlights?.MarkNow();
+    }
+
+    void Toast(string text, string detail, bool warn = false)
+    {
+        if (!IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+        _toast.Pop(this, () => RectangleToScreen(ClientRectangle), text, detail, warn);
     }
 
     const int WM_NCHITTEST = 0x84, WM_NCLBUTTONDBLCLK = 0xA3, WM_NCRBUTTONUP = 0xA5, WM_NCRBUTTONDOWN = 0xA4,
@@ -483,7 +517,9 @@ sealed class MainForm : Form
         }
         _settings.Save();
         RestoreCursor();
-        UnregisterHotKey(Handle, HotkeyReplay);        _replay?.Cancel();
+        UnregisterHotKey(Handle, HotkeyReplay);
+        UnregisterHotKey(Handle, HotkeyMark);
+        _replay?.Cancel();
         _audio?.Dispose();
         _capture?.Dispose();
         _renderer?.Dispose();

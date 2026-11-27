@@ -23,7 +23,10 @@ if ($LASTEXITCODE) { throw "Bouwen mislukt" }
 git add $csproj
 git commit -m "Versie $Version" | Out-Null
 git tag "v$Version"
-git push origin HEAD --tags
+# git schrijft voortgang naar stderr; in Windows PowerShell 5.1 is dat met 'Stop' een fout.
+$ErrorActionPreference = 'Continue'
+git push origin HEAD --tags 2>&1 | Out-Host
+$ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE) { throw "Pushen mislukt" }
 
 if (-not $Notes) { $Notes = "CaptureView $Version" }

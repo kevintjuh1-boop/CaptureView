@@ -67,6 +67,20 @@ H.264, ~16 Mbit/s, ongeveer 40 MB). Het live beeld merkt daar niets van: de enco
 de GPU en het tonen wacht nergens op. Alleen tijdens een herhaling wordt er gedecodeerd en getekend.
 Uitzetten: `"ReplayEnabled": false` in `settings.json` (snelheid: `ReplaySpeed`, lengte: `ReplaySeconds`).
 
+## Hoogtepunten
+
+CaptureView luistert mee naar het spelgeluid. Een duidelijke piek ten opzichte van de laatste seconden
+(een explosie, een goal, gejuich) wordt een **moment**: 10 s ervoor en 5 s erna komen als mp4 in
+`Video's\CaptureView\<datum tijd>\`. Rechtsboven verschijnt kort **Moment bewaard**; dat is een apart
+venster, dus je vrienden in de stream zien het niet. Zelf markeren kan met **B** (of **Ctrl+Alt+B**,
+ook als een ander venster de focus heeft).
+
+In het paneel (Tab) onder **Hoogtepunten**: automatisch bewaren aan/uit, de gevoeligheid (1 = alleen grote
+knallen, 10 = veel momenten), het maximum aantal clips per sessie en hoeveel schijfruimte de map
+`Video's\CaptureView` mag gebruiken. Is een limiet bereikt, dan wordt er niets meer bewaard (er wordt nooit
+iets weggegooid). De clips worden niet opnieuw gecodeerd: het beeld komt direct uit de buffer van
+"Nog een keer", dus opslaan kost ongeveer een tiende seconde.
+
 ## Sneltoetsen
 
 | Toets | Wat |
@@ -78,6 +92,7 @@ Uitzetten: `"ReplayEnabled": false` in `settings.json` (snelheid: `ReplaySpeed`,
 | 1 | Venster op ware grootte (1920 × 1080) |
 | Esc | Paneel sluiten / volledig scherm uit |
 | R, Ctrl+Alt+R | Nog een keer (laatste 10 s vertraagd); nogmaals = terug naar live |
+| B, Ctrl+Alt+B | Moment bewaren (clip van 10 s ervoor + 5 s erna) |
 | Ctrl+R | Opnieuw verbinden |
 | U | Update installeren (als die er is) |
 | Ctrl+W / Ctrl+Q | Afsluiten |
