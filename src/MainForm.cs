@@ -1,0 +1,434 @@
+using System.Runtime.InteropServices;
+
+namespace CaptureView;
+
+/// <summary>
+/// Het hoofdvenster: alleen het capture-beeld, zonder randen. Dit venster deel je in Discord.
+/// Statusbalk en instellingen zijn aparte vensters, zodat je vrienden die niet zien.
+/// </summary>
+sealed class MainForm : Form
+{
+    readonly AppSettings _settings;
+    VideoRenderer? _renderer;
+    VideoCapture? _capture;
+    AudioPassthrough? _audio;
+    readonly StatusOverlay _overlay = new();
+    readonly SettingsPanel _panel = new();
+    readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 250 };
+    IReadOnlyList<VideoMode> _modes = [];
+    string _deviceName = "";
+    bool _fullscreen;
+    Rectangle _windowedBounds;
+    DateTime _lastMouseMove = DateTime.Now;
+    bool _cursorHidden;
+    Point _lastMousePos;
+
+    public MainForm(AppSettings settings)
+    {
+        _settings = settings;
+        Text = "CaptureView";
+        FormBorderStyle = FormBorderStyle.None;
+        BackColor = Color.Black;
+        StartPosition = FormStartPosition.Manual;
+        KeyPreview = true;
+        MinimumSize = new Size(320, 180);
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque | ControlStyles.UserPaint, true);
+
+        var wa = Screen.PrimaryScreen!.WorkingArea;
+        var size = new Size(Math.Clamp(settings.WindowWidth, 320, wa.Width), Math.Clamp(settings.WindowHeight, 180, wa.Height));
+        var loc = settings.WindowX == int.MinValue
+            ? new Point(wa.X + (wa.Width - size.Width) / 2, wa.Y + (wa.Height - size.Height) / 2)
+            : new Point(settings.WindowX, settings.WindowY);
+        var bounds = new Rectangle(loc, size);
+        if (!Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(bounds)))
+            bounds.Location = new Point(wa.X + (wa.Width - size.Width) / 2, wa.Y + (wa.Height - size.Height) / 2);
+        Bounds = bounds;
+
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+        _panel.ModeSelected += key =>
+        {
+            _settings.VideoMode = key;
+            _settings.Save();
+            _capture?.SetMode(key);
+        };
+        _panel.MuteChanged += m => SetMuted(m);
+        _panel.VolumeChanged += v => { if (_audio != null) _audio.Volume = v; _settings.Volume = v; };
+        _panel.DelayChanged += d => { if (_audio != null) _audio.DelayMs = d; _settings.AudioDelayMs = d; _settings.Save(); };
+        _panel.ReconnectClicked += () => { _capture?.Reconnect(); _audio?.Restart(); };
+        _panel.KeyDown += (_, e) => { if (HandleKey(e.KeyData)) e.Handled = true; };
+        _panel.VisibleChanged += (_, _) => { if (!_panel.Visible) _settings.Save(); };
+        _overlay.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) ToggleSettings(); };
+
+        _uiTimer.Tick += (_, _) => UpdateUi();
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.Style |= 0x00020000 /*WS_MINIMIZEBOX*/ | 0x00080000 /*WS_SYSMENU*/;
+            return cp;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.ApplyWindowChrome(Handle, rounded: false);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        _renderer = new VideoRenderer(Handle, ClientSize.Width, ClientSize.Height);
+        Log.Write($"Renderer on {Handle}, adapter {_renderer.AdapterName}");
+
+        _capture = new VideoCapture(_renderer, () => _settings.VideoDevice, _settings.VideoMode);
+        _capture.ModesChanged += (dev, modes) => BeginInvokeSafe(() =>
+        {
+            _deviceName = dev;
+            _modes = modes;
+            _panel.SetModes(dev, modes);
+        });
+        _capture.StatusChanged += _ => BeginInvokeSafe(UpdateUi);
+
+        _audio = new AudioPassthrough(() => _settings.AudioDevice, _settings.Volume, _settings.Muted, _settings.AudioDelayMs);
+        _audio.StatusChanged += () => BeginInvokeSafe(UpdateUi);
+
+        _overlay.Owner = this;
+        _panel.Owner = this;
+        if (_settings.Fullscreen) SetFullscreen(true);
+        UpdateUi();
+        if (_settings.StatusBarVisible) ShowOverlay();
+        _uiTimer.Start();
+    }
+
+    void BeginInvokeSafe(Action a)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(a); } catch (InvalidOperationException) { }
+    }
+
+    // ---------- status ----------
+
+    (string label, Color dot, bool pulse) VideoState()
+    {
+        var st = _capture?.Status;
+        if (st == null) return ("Starten…", Theme.TextFaint, false);
+        switch (st.State)
+        {
+            case CaptureState.Live:
+            case CaptureState.Connecting when st.Mode != null:
+                var since = _capture!.SinceLastFrame;
+                if (since.TotalMilliseconds < 1000) return ("Live", Theme.Accent, true);
+                return since == TimeSpan.MaxValue ? ("Wachten op beeld…", Theme.Warn, false) : ("Geen signaal", Theme.Warn, false);
+            case CaptureState.Busy: return ("Kaart bezet", Theme.Warn, false);
+            case CaptureState.Error: return ("Opnieuw verbinden…", Theme.Warn, false);
+            case CaptureState.Connecting: return ("Verbinden…", Theme.Warn, false);
+            default: return (st.Message.Length > 0 ? st.Message : "Zoeken…", Theme.TextFaint, false);
+        }
+    }
+
+    void UpdateUi()
+    {
+        if (_capture == null || _audio == null) return;
+        var (label, dot, pulse) = VideoState();
+        var st = _capture.Status;
+        var items = new List<StatusOverlay.Item> { new(label, pulse ? Theme.Text : Theme.TextMuted) };
+        if (st.Mode != null && (st.State == CaptureState.Live || st.State == CaptureState.Connecting))
+        {
+            items.Add(new($"{st.Mode.Width} × {st.Mode.Height}", Theme.Text));
+            double fps = _capture.MeasuredFps;
+            items.Add(new(fps > 0 ? $"{fps:0} fps" : $"{st.Mode.Fps:0.##} fps", Theme.Text));
+            items.Add(new(st.Mode.FormatName, Theme.TextMuted));
+        }
+        else if (st.State is CaptureState.Busy or CaptureState.Error && st.Message.Length > 0)
+        {
+            items.Add(new(st.Message, Theme.TextMuted));
+        }
+
+        if (!_audio.IsRunning)
+            items.Add(new(_audio.Status, Theme.Warn));
+        else if (_audio.Muted)
+        {
+            items.Add(new(Theme.IconMute, Theme.Warn, Icon: true));
+            items.Add(new("Geluid uit", Theme.Warn, Joined: true));
+        }
+        else
+            items.Add(new(Theme.IconVolume, Theme.TextMuted, Icon: true));
+        items.Add(new("Tab  instellingen", Theme.TextFaint));
+        _overlay.SetContent(dot, pulse, items.ToArray());
+        PositionOverlay();
+
+        string activeKey = st.Mode?.Key ?? "";
+        _panel.SetState(_settings.VideoMode, activeKey, label, _audio.IsRunning ? (_audio.DeviceName ?? "") : _audio.Status,
+            _audio.Muted, _audio.Volume, _audio.DelayMs);
+
+        // Cursor verbergen in volledig scherm als de muis stilstaat
+        if (_fullscreen && !_cursorHidden && (DateTime.Now - _lastMouseMove).TotalSeconds > 2 && !_panel.Visible
+            && ClientRectangle.Contains(PointToClient(MousePosition)))
+        {
+            Cursor.Hide();
+            _cursorHidden = true;
+        }
+    }
+
+    void ShowOverlay()
+    {
+        PositionOverlay();
+        if (!_overlay.Visible) _overlay.Show(this);
+    }
+
+    void PositionOverlay()
+    {
+        if (!IsHandleCreated) return;
+        var origin = PointToScreen(Point.Empty);
+        _overlay.Location = new Point(origin.X + 14, origin.Y + ClientSize.Height - _overlay.Height - 14);
+    }
+
+    // ---------- toetsen ----------
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (HandleKey(keyData)) return true;
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    bool HandleKey(Keys key)
+    {
+        switch (key)
+        {
+            case Keys.F11:
+            case Keys.F:
+            case Keys.Enter:
+            case Keys.Alt | Keys.Enter:
+                SetFullscreen(!_fullscreen); return true;
+            case Keys.Escape:
+                if (_panel.Visible) _panel.Hide();
+                else if (_fullscreen) SetFullscreen(false);
+                return true;
+            case Keys.M:
+                SetMuted(!(_audio?.Muted ?? false)); return true;
+            case Keys.S:
+            case Keys.F1:
+                ToggleStatusBar(); return true;
+            case Keys.Tab:
+            case Keys.I:
+                ToggleSettings(); return true;
+            case Keys.D1:
+            case Keys.NumPad1:
+                NativeSize(); return true;
+            case Keys.Control | Keys.R:
+                _capture?.Reconnect(); _audio?.Restart(); return true;
+            case Keys.Control | Keys.W:
+            case Keys.Control | Keys.Q:
+                Close(); return true;
+        }
+        return false;
+    }
+
+    void SetMuted(bool muted)
+    {
+        if (_audio != null) _audio.Muted = muted;
+        _settings.Muted = muted;
+        _settings.Save();
+        UpdateUi();
+    }
+
+    void ToggleStatusBar()
+    {
+        _settings.StatusBarVisible = !_settings.StatusBarVisible;
+        if (_settings.StatusBarVisible) ShowOverlay(); else _overlay.Hide();
+        _settings.Save();
+    }
+
+    void ToggleSettings()
+    {
+        if (_panel.Visible) { _panel.Hide(); return; }
+        var origin = PointToScreen(Point.Empty);
+        var screen = Screen.FromControl(this).WorkingArea;
+        int x = origin.X + (ClientSize.Width - _panel.Width) / 2;
+        int y = origin.Y + (ClientSize.Height - _panel.Height) / 2;
+        x = Math.Clamp(x, screen.Left, Math.Max(screen.Left, screen.Right - _panel.Width));
+        y = Math.Clamp(y, screen.Top, Math.Max(screen.Top, screen.Bottom - _panel.Height));
+        _panel.Location = new Point(x, y);
+        RestoreCursor();
+        _panel.Show(this);
+        _panel.Activate();
+    }
+
+    void NativeSize()
+    {
+        var mode = _capture?.Status.Mode;
+        if (mode == null) return;
+        if (_fullscreen) SetFullscreen(false);
+        var wa = Screen.FromControl(this).WorkingArea;
+        double scale = Math.Min(1.0, Math.Min((double)wa.Width / mode.Width, (double)wa.Height / mode.Height));
+        var size = new Size((int)(mode.Width * scale), (int)(mode.Height * scale));
+        Bounds = new Rectangle(wa.X + (wa.Width - size.Width) / 2, wa.Y + (wa.Height - size.Height) / 2, size.Width, size.Height);
+    }
+
+    void SetFullscreen(bool on)
+    {
+        if (on == _fullscreen) return;
+        if (on)
+        {
+            _windowedBounds = Bounds;
+            _fullscreen = true;
+            Bounds = Screen.FromControl(this).Bounds;
+        }
+        else
+        {
+            _fullscreen = false;
+            Bounds = _windowedBounds.IsEmpty ? new Rectangle(100, 100, 1280, 720) : _windowedBounds;
+            RestoreCursor();
+        }
+        _settings.Fullscreen = on;
+        _settings.Save();
+        PositionOverlay();
+    }
+
+    void RestoreCursor()
+    {
+        if (_cursorHidden) { Cursor.Show(); _cursorHidden = false; }
+    }
+
+    // ---------- muis en venster ----------
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (e.Location == _lastMousePos) return;
+        _lastMousePos = e.Location;
+        _lastMouseMove = DateTime.Now;
+        RestoreCursor();
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button == MouseButtons.Left) SetFullscreen(!_fullscreen);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Right) ToggleSettings();
+    }
+
+    const int WM_NCHITTEST = 0x84, WM_NCLBUTTONDBLCLK = 0xA3, WM_NCRBUTTONUP = 0xA5, WM_NCRBUTTONDOWN = 0xA4,
+              WM_SIZING = 0x214, WM_ERASEBKGND = 0x14, WM_NCMOUSEMOVE = 0xA0, WM_CONTEXTMENU = 0x7B;
+    const int HTCLIENT = 1, HTCAPTION = 2, HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14,
+              HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17;
+
+    protected override void WndProc(ref Message m)
+    {
+        switch (m.Msg)
+        {
+            case WM_ERASEBKGND:
+                m.Result = 1;
+                return;
+            case WM_NCHITTEST:
+                if (_fullscreen) { m.Result = HTCLIENT; return; }
+                m.Result = HitTest(new Point((short)(m.LParam.ToInt64() & 0xffff), (short)(m.LParam.ToInt64() >> 16 & 0xffff)));
+                return;
+            case WM_NCLBUTTONDBLCLK:
+                SetFullscreen(!_fullscreen);
+                return;
+            case WM_NCRBUTTONDOWN:
+                return;
+            case WM_NCRBUTTONUP:
+            case WM_CONTEXTMENU:
+                ToggleSettings();
+                return;
+            case WM_NCMOUSEMOVE:
+                _lastMouseMove = DateTime.Now;
+                RestoreCursor();
+                break;
+            case WM_SIZING:
+                KeepAspect(m.WParam.ToInt32(), m.LParam);
+                m.Result = 1;
+                return;
+        }
+        base.WndProc(ref m);
+    }
+
+    nint HitTest(Point screen)
+    {
+        var p = PointToClient(screen);
+        int edge = 8;
+        bool l = p.X < edge, r = p.X >= ClientSize.Width - edge, t = p.Y < edge, b = p.Y >= ClientSize.Height - edge;
+        if (t && l) return HTTOPLEFT;
+        if (t && r) return HTTOPRIGHT;
+        if (b && l) return HTBOTTOMLEFT;
+        if (b && r) return HTBOTTOMRIGHT;
+        if (l) return HTLEFT;
+        if (r) return HTRIGHT;
+        if (t) return HTTOP;
+        if (b) return HTBOTTOM;
+        return HTCAPTION; // overal slepen
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+
+    /// <summary>Venster houdt de beeldverhouding van de video aan, zodat Discord geen zwarte randen streamt.</summary>
+    void KeepAspect(int edge, IntPtr lParam)
+    {
+        var mode = _capture?.Status.Mode;
+        double aspect = mode != null && mode.Height > 0 ? (double)mode.Width / mode.Height : 16.0 / 9.0;
+        var rc = Marshal.PtrToStructure<RECT>(lParam);
+        int w = rc.Right - rc.Left, h = rc.Bottom - rc.Top;
+        const int LEFT = 1, RIGHT = 2, TOP = 3, TOPLEFT = 4, TOPRIGHT = 5, BOTTOM = 6, BOTTOMLEFT = 7, BOTTOMRIGHT = 8;
+        if (edge is LEFT or RIGHT)
+        {
+            rc.Bottom = rc.Top + (int)Math.Round(w / aspect);
+        }
+        else if (edge is TOP or BOTTOM)
+        {
+            int nw = (int)Math.Round(h * aspect);
+            rc.Right = rc.Left + nw;
+        }
+        else
+        {
+            int nh = (int)Math.Round(w / aspect);
+            if (edge is TOPLEFT or TOPRIGHT) rc.Top = rc.Bottom - nh; else rc.Bottom = rc.Top + nh;
+        }
+        _ = BOTTOMLEFT; _ = BOTTOMRIGHT;
+        Marshal.StructureToPtr(rc, lParam, false);
+    }
+
+    protected override void OnPaint(PaintEventArgs e) => _renderer?.Redraw();
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (WindowState == FormWindowState.Minimized) return;
+        _renderer?.Resize(ClientSize.Width, ClientSize.Height);
+        PositionOverlay();
+    }
+
+    protected override void OnMove(EventArgs e)
+    {
+        base.OnMove(e);
+        PositionOverlay();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        _uiTimer.Stop();
+        var b = _fullscreen ? _windowedBounds : (WindowState == FormWindowState.Normal ? Bounds : RestoreBounds);
+        if (!b.IsEmpty)
+        {
+            _settings.WindowX = b.X; _settings.WindowY = b.Y;
+            _settings.WindowWidth = b.Width; _settings.WindowHeight = b.Height;
+        }
+        _settings.Save();
+        RestoreCursor();
+        _audio?.Dispose();
+        _capture?.Dispose();
+        _renderer?.Dispose();
+        base.OnFormClosing(e);
+    }
+}

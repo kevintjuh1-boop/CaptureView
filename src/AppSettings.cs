@@ -1,0 +1,56 @@
+using System.Text.Json;
+
+namespace CaptureView;
+
+/// <summary>Instellingen die tussen sessies bewaard blijven (%APPDATA%\CaptureView\settings.json).</summary>
+public sealed class AppSettings
+{
+    /// <summary>Deel van de naam van de videobron. Leeg = eerste kaart die op een capture-kaart lijkt.</summary>
+    public string VideoDevice { get; set; } = "C1-1 USB3 Video";
+
+    /// <summary>Deel van de naam van de geluidsbron.</summary>
+    public string AudioDevice { get; set; } = "C1-1 USB3 Audio";
+
+    /// <summary>"auto" of de sleutel van een beeldstand (bijv. "1920x1080@60:NV12").</summary>
+    public string VideoMode { get; set; } = "auto";
+
+    public bool Muted { get; set; }
+    public float Volume { get; set; } = 1.0f;
+
+    /// <summary>Extra vertraging van het geluid in ms, om het gelijk te trekken met het beeld.</summary>
+    public int AudioDelayMs { get; set; }
+
+    public bool StatusBarVisible { get; set; } = true;
+
+    public int WindowX { get; set; } = int.MinValue;
+    public int WindowY { get; set; } = int.MinValue;
+    public int WindowWidth { get; set; } = 1280;
+    public int WindowHeight { get; set; } = 720;
+    public bool Fullscreen { get; set; }
+
+    static string FilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CaptureView", "settings.json");
+
+    static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+    public static AppSettings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+        }
+        catch { /* kapot bestand: begin opnieuw */ }
+        return new AppSettings();
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+        }
+        catch { /* niet erg als opslaan mislukt */ }
+    }
+}
