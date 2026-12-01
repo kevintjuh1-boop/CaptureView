@@ -17,7 +17,8 @@ $text = [IO.File]::ReadAllText($csproj)
 $text = [regex]::Replace($text, '<Version>[^<]*</Version>', "<Version>$Version</Version>")
 [IO.File]::WriteAllText($csproj, $text)
 
-dotnet publish src -c Release -o publish
+# Eigen tussenmap: een CaptureView die vanuit src\bin draait (ontwikkelbuild) blokkeert de release dan niet.
+dotnet publish src -c Release -o publish "-p:BaseOutputPath=$env:TEMP\captureview-relbin\"
 if ($LASTEXITCODE) { throw "Bouwen mislukt" }
 
 git add $csproj

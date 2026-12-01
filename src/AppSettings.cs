@@ -35,8 +35,10 @@ public sealed class AppSettings
     public double ReplaySpeed { get; set; } = 0.5;
     /// <summary>Automatische hoogtepunten (geluidspieken) als mp4 in Video's\CaptureView bewaren.</summary>
     public bool HighlightsEnabled { get; set; } = true;
-    /// <summary>1 = alleen grote knallen … 10 = veel momenten.</summary>
-    public int HighlightSensitivity { get; set; } = 5;
+    /// <summary>1 = alleen de allergrootste knallen … 10 = veel momenten. 5 is al behoudend; standaard 4.</summary>
+    public int HighlightSensitivity { get; set; } = 4;
+    /// <summary>Maximaal zoveel automatische clips per uur (handmatig telt niet mee).</summary>
+    public int HighlightMaxPerHour { get; set; } = 6;
     public int HighlightMaxClips { get; set; } = 20;
     public int HighlightMaxDiskMB { get; set; } = 4000;
 

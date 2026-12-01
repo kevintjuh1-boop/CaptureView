@@ -34,9 +34,13 @@ public sealed class GameSession
 sealed class HighlightManager
 {
     const double BlockSeconds = 0.05;
-    const double WarmupSeconds = 8;
-    const double MinGapSeconds = 25;
+    const double WarmupSeconds = 30;       // eerst een betrouwbaar gemiddelde opbouwen
+    const double BaselineSeconds = 45;     // lange basis: wat is 'normaal' in dit spel
+    const double MinGapSeconds = 60;
+    const double MinLoudnessDb = -22;      // absolute ondergrens (dBFS) voor de piek
+    const double SustainLimitDb = 6;       // was het vlak ervoor al zo luid boven de basis? dan geen transient
     const double Before = 10, After = 5;
+    const int HistoryBlocks = 80;          // 4 s geschiedenis
 
     readonly ReplayBuffer _ring;
     readonly AppSettings _settings;
@@ -48,13 +52,15 @@ sealed class HighlightManager
     // detectie (capture-thread van het geluid)
     double _blockSum;
     int _blockFrames, _blockSize;
-    readonly double[] _recent = new double[3];
-    int _recentCount;
-    double _baseline = -60;
+    readonly double[] _history = new double[HistoryBlocks]; // dB per blok, ringbuffer
+    long _blocks;
+    double _baseline = double.NaN, _basePow;
     double _audioSeconds;
     long _lastMoment = long.MinValue;
+    readonly Queue<long> _autoTimes = new();   // audiotijd (100 ns) van automatische momenten
     long? _diskBytes;
-    double _peakExcess = -99; DateTime _peakSince = DateTime.Now;
+    double _peakExcess = -99; long _peakSince = long.MinValue;
+    long _lastRejectLog = long.MinValue;
 
     public event Action<Moment>? Saved;
     public event Action<string>? Skipped;
@@ -66,8 +72,24 @@ sealed class HighlightManager
     }
 
 
-    /// <summary>Drempel in dB boven het gemiddelde: gevoeligheid 1 (alleen grote knallen) … 10 (veel momenten).</summary>
-    double ThresholdDb => 16 - Math.Clamp(_settings.HighlightSensitivity, 1, 10);
+    int Sensitivity => Math.Clamp(_settings.HighlightSensitivity, 1, 10);
+    /// <summary>
+    /// Hoeveel dB de piek boven het lange gemiddelde moet uitkomen. Bewust streng:
+    /// gevoeligheid 1 = 21 dB, 4 (standaard) = 17,3 dB, 5 = 16 dB, 10 = 10 dB.
+    /// </summary>
+    double ThresholdDb => 22.2 - 1.22 * Sensitivity;
+    /// <summary>Hoe steil de stijging t.o.v. de ~1 s ervoor moet zijn: 1 = 13,5 dB … 10 = 8 dB.</summary>
+    double RiseDb => 14.1 - 0.61 * Sensitivity;
+
+    double Hist(int ago) => _history[(int)((_blocks - 1 - ago) % HistoryBlocks + HistoryBlocks) % HistoryBlocks];
+
+    /// <summary>Gemiddelde (in vermogen) van de blokken van <paramref name="from"/> tot <paramref name="to"/> geleden.</summary>
+    double MeanDb(int from, int to)
+    {
+        double p = 0; int n = 0;
+        for (int a = from; a <= to && a < _blocks; a++) { p += Math.Pow(10, Hist(a) / 10); n++; }
+        return n == 0 ? -70 : 10 * Math.Log10(p / n + 1e-12);
+    }
 
     public void OnAudio(float[] samples, int channels, int rate, long start)
     {
@@ -92,27 +114,61 @@ sealed class HighlightManager
     void Block(double db, long time)
     {
         _audioSeconds += BlockSeconds;
-        _recent[_recentCount++ % 3] = db;
-        double shortDb = _recentCount >= 3 ? (_recent[0] + _recent[1] + _recent[2]) / 3 : db;
+        _history[_blocks % HistoryBlocks] = db;
+        _blocks++;
 
-        // Voortschrijdend gemiddelde (~8 s). Pieken tellen maar beperkt mee, zodat één knal de drempel niet optilt.
-        double alpha = BlockSeconds / 8.0;
-        _baseline += alpha * (Math.Min(db, _baseline + 6) - _baseline);
+        // Lang voortschrijdend gemiddelde (~45 s) in vermogen. Eén blok telt hoogstens 12 dB boven de basis mee,
+        // zodat een losse knal hem nauwelijks optilt, maar een blijvend luider spel wel binnen een minuut.
+        double p = Math.Pow(10, db / 10);
+        if (double.IsNaN(_baseline)) _basePow = p;
+        _basePow += BlockSeconds / BaselineSeconds * (Math.Min(p, _basePow * 16) - _basePow);
+        _baseline = 10 * Math.Log10(_basePow + 1e-12);
 
-        double excess = shortDb - _baseline;
+        if (_blocks < HistoryBlocks) return;
+        double peak = MeanDb(0, 2);          // laatste 150 ms
+        double pre = MeanDb(10, 30);         // 0,5–1,5 s ervoor
+        double sustain = MeanDb(10, 70);     // 0,5–3,5 s ervoor
+        double excess = peak - _baseline, rise = peak - pre, sustainExcess = sustain - _baseline;
+
         if (excess > _peakExcess) _peakExcess = excess;
-        if ((DateTime.Now - _peakSince).TotalSeconds >= 60)
+        if (_peakSince == long.MinValue) _peakSince = time;
+        if (time - _peakSince >= 60 * 10_000_000L)
         {
-            Log.Write($"hoogtepunten: gemiddelde {_baseline:0.0} dB, hoogste piek +{_peakExcess:0.0} dB (drempel +{ThresholdDb:0})");
-            _peakExcess = -99; _peakSince = DateTime.Now;
+            Log.Write($"hoogtepunten: basis {_baseline:0.0} dB, hoogste piek +{_peakExcess:0.0} dB (drempel +{ThresholdDb:0.0}, stijging {RiseDb:0.0}, gevoeligheid {Sensitivity})");
+            _peakExcess = -99; _peakSince = time;
         }
 
         if (!_settings.HighlightsEnabled || _audioSeconds < WarmupSeconds) return;
-        if (shortDb < -32 || excess < ThresholdDb) return;
-        if (_baseline < -50) return; // van stilte naar geluid (menu, PS5 net aan) is geen hoogtepunt
-        if (_lastMoment != long.MinValue && time - _lastMoment < (long)(MinGapSeconds * 10_000_000)) return;
+        if (excess < ThresholdDb) return; // niets bijzonders: niet loggen
+
+        string values = $"piek {peak:0.0} dBFS, basis {_baseline:0.0}, +{excess:0.0} dB, stijging {rise:0.0} dB, ervoor +{sustainExcess:0.0} dB";
+        string? reject =
+            peak < MinLoudnessDb ? $"te zacht (< {MinLoudnessDb} dBFS)" :
+            _baseline < -50 ? "na stilte (menu/opstarten)" :
+            rise < RiseDb ? $"geen steile piek (stijging < {RiseDb:0.0})" :
+            sustainExcess > SustainLimitDb ? "al luid vlak ervoor (muziek/menu)" :
+            _lastMoment != long.MinValue && time - _lastMoment < (long)(MinGapSeconds * 10_000_000) ? $"binnen {MinGapSeconds:0} s na vorige" :
+            AutoLastHour(time) >= Math.Max(1, _settings.HighlightMaxPerHour) ? $"maximum {_settings.HighlightMaxPerHour} per uur" :
+            null;
+        if (reject != null)
+        {
+            if (_lastRejectLog == long.MinValue || time - _lastRejectLog >= 3 * 10_000_000L)
+            {
+                Log.Write($"hoogtepunt afgewezen: {reject}; {values}");
+                _lastRejectLog = time;
+            }
+            return;
+        }
+        Log.Write($"hoogtepunt: {values}");
         _lastMoment = time;
+        _autoTimes.Enqueue(time);
         Mark(time, excess, manual: false);
+    }
+
+    int AutoLastHour(long now)
+    {
+        while (_autoTimes.Count > 0 && now - _autoTimes.Peek() >= 3600 * 10_000_000L) _autoTimes.Dequeue();
+        return _autoTimes.Count;
     }
 
     /// <summary>Handmatig: het moment is nu.</summary>

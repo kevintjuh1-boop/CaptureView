@@ -69,14 +69,19 @@ Uitzetten: `"ReplayEnabled": false` in `settings.json` (snelheid: `ReplaySpeed`,
 
 ## Hoogtepunten
 
-CaptureView luistert mee naar het spelgeluid. Een duidelijke piek ten opzichte van de laatste seconden
-(een explosie, een goal, gejuich) wordt een **moment**: 10 s ervoor en 5 s erna komen als mp4 in
+CaptureView luistert mee naar het spelgeluid. Alleen een korte, steile knal die duidelijk boven het
+geluid van de laatste ~45 seconden uitkomt (een explosie, een goal, gejuich) wordt een **moment**.
+Aanhoudend lawaai (muziek, menu's) telt niet, net als zachte pieken en de overgang van stilte naar
+geluid. Tussen twee automatische momenten zit minstens een minuut, en er komen er maximaal 6 per uur
+(`HighlightMaxPerHour` in `settings.json`). Elke kandidaat staat met zijn waarden (piek, basis, stijging)
+in `capture.log` als "hoogtepunt:" of "hoogtepunt afgewezen: reden", zodat je de gevoeligheid kunt
+afstellen. Bij een moment komen 10 s ervoor en 5 s erna komen als mp4 in
 `Video's\CaptureView\<datum tijd>\`. Rechtsboven verschijnt kort **Moment bewaard**; dat is een apart
 venster, dus je vrienden in de stream zien het niet. Zelf markeren kan met **B** (of **Ctrl+Alt+B**,
 ook als een ander venster de focus heeft).
 
-In het paneel (Tab) onder **Hoogtepunten**: automatisch bewaren aan/uit, de gevoeligheid (1 = alleen grote
-knallen, 10 = veel momenten), het maximum aantal clips per sessie en hoeveel schijfruimte de map
+In het paneel (Tab) onder **Hoogtepunten**: automatisch bewaren aan/uit, de gevoeligheid (1 = alleen de
+allergrootste knallen, 10 = veel momenten; standaard 4, en 5 is nog steeds behoudend), het maximum aantal clips per sessie en hoeveel schijfruimte de map
 `Video's\CaptureView` mag gebruiken. Is een limiet bereikt, dan wordt er niets meer bewaard (er wordt nooit
 iets weggegooid). De clips worden niet opnieuw gecodeerd: het beeld komt direct uit de buffer van
 "Nog een keer", dus opslaan kost ongeveer een tiende seconde.
