@@ -51,6 +51,18 @@ public sealed class AppSettings
     /// <summary>Ctrl+Alt+R werkt ook als CaptureView niet de focus heeft.</summary>
     public bool GlobalHotkeys { get; set; } = true;
 
+    /// <summary>Verscherpen door de video-processor van de videokaart: 0 = uit … 100 = maximaal.</summary>
+    public int Sharpness { get; set; }
+    /// <summary>Helderheid, contrast en verzadiging: -50 … +50, 0 = ongewijzigd.</summary>
+    public int Brightness { get; set; }
+    public int Contrast { get; set; }
+    public int Saturation { get; set; }
+    /// <summary>Kleurbereik van de invoer: false = beperkt (16-235, standaard voor HDMI), true = volledig (0-255).</summary>
+    public bool FullRange { get; set; }
+
+    /// <summary>Met Windows starten, in het systeemvak wachten en verschijnen zodra er beeld is.</summary>
+    public bool StartWithWindows { get; set; }
+
     static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CaptureView", "settings.json");
 

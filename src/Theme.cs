@@ -43,6 +43,8 @@ static class Theme
     public const string IconCheck = "";
     public const string IconClose = "";
     public const string IconVideo = "";
+    public const string IconPlay = "";
+    public const string IconFolder = "";
 
     static FontFamily Pick(params string[] names)
     {

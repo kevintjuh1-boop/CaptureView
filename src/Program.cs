@@ -27,7 +27,7 @@ static class Program
         Application.ThreadException += (_, e) => ShowError(e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => ShowError(e.ExceptionObject as Exception);
 
-        Application.Run(new MainForm(AppSettings.Load()));
+        Application.Run(new MainForm(AppSettings.Load(), startInTray: args.Contains("--tray")));
     }
 
     static void ShowError(Exception? ex)

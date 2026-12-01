@@ -14,6 +14,10 @@ sealed class MainForm : Form
     AudioPassthrough? _audio;
     ReplayBuffer? _ring;
     ReplayPlayer? _replay;
+    ClipPlayer? _clips;
+    NotifyIcon? _tray;
+    bool _trayWaiting;
+    DateTime _signalSince = DateTime.MaxValue;
     HighlightManager? _highlights;
     GameSession _session = new();
     readonly SessionTracker _tracker;
@@ -31,9 +35,11 @@ sealed class MainForm : Form
     bool _cursorHidden;
     Point _lastMousePos;
 
-    public MainForm(AppSettings settings)
+    public MainForm(AppSettings settings, bool startInTray = false)
     {
         _settings = settings;
+        _trayWaiting = startInTray;
+        if (startInTray || settings.StartWithWindows) CreateTray();
         _tracker = new SessionTracker(_session);
         Text = "CaptureView";
         FormBorderStyle = FormBorderStyle.None;
@@ -72,10 +78,38 @@ sealed class MainForm : Form
             _settings.HighlightSensitivity = sens; _settings.HighlightMaxClips = clips; _settings.HighlightMaxDiskMB = mb;
             _settings.Save();
         };
+        _panel.FiltersChanged += f =>
+        {
+            _settings.Sharpness = f.Sharpness; _settings.Brightness = f.Brightness; _settings.Contrast = f.Contrast;
+            _settings.Saturation = f.Saturation; _settings.FullRange = f.FullRange;
+            _renderer?.SetFilters(f);
+        };
+        _panel.ClipClicked += c =>
+        {
+            if (_clips == null || !File.Exists(c.Path)) { RefreshClips(); return; }
+            _replay?.Cancel();
+            _clips.Play(c.Path, c.Label);
+        };
+        _panel.FolderClicked += () =>
+        {
+            try
+            {
+                Directory.CreateDirectory(GameSession.Root);
+                System.Diagnostics.Process.Start("explorer.exe", $"\"{GameSession.Root}\"");
+            }
+            catch (Exception ex) { Log.Write("Map openen: " + ex.Message); }
+        };
+        _panel.AutoStartToggled += on =>
+        {
+            _settings.StartWithWindows = on;
+            _settings.Save();
+            AutoStart.Apply(on);
+        };
+        _panel.VisibleChanged += (_, _) => { if (_panel.Visible) RefreshClips(); };
         _updater.Changed += () => BeginInvokeSafe(() =>
         {
             UpdateUi();
-            if (_updater.Available != null && !_overlay.Visible) ShowOverlay(); // eenmalig zichtbaar maken
+            if (_updater.Available != null && !_overlay.Visible && Visible) ShowOverlay(); // eenmalig zichtbaar maken
         });
         _panel.KeyDown +=(_, e) => { if (HandleKey(e.KeyData)) e.Handled = true; };
         _panel.VisibleChanged += (_, _) => { if (!_panel.Visible) _settings.Save(); };
@@ -100,9 +134,25 @@ sealed class MainForm : Form
         Theme.ApplyWindowChrome(Handle, rounded: false);
     }
 
+    protected override void SetVisibleCore(bool value)
+    {
+        // Met Windows gestart: onzichtbaar beginnen, de kaart wel al openen. Verschijnen zodra er beeld is.
+        if (_trayWaiting && value)
+        {
+            if (!IsHandleCreated) { CreateHandle(); Start(); }
+            value = false;
+        }
+        base.SetVisibleCore(value);
+    }
+
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (_renderer == null) Start();
+    }
+
+    void Start()
+    {
         _renderer = new VideoRenderer(Handle, ClientSize.Width, ClientSize.Height);
         Log.Write($"Renderer on {Handle}, adapter {_renderer.AdapterName}");
 
@@ -117,6 +167,12 @@ sealed class MainForm : Form
 
         _audio = new AudioPassthrough(() => _settings.AudioDevice, _settings.Volume, _settings.Muted, _settings.AudioDelayMs);
         _audio.StatusChanged += () => BeginInvokeSafe(UpdateUi);
+        _clips = new ClipPlayer(_renderer, _audio);
+        var filters = ImageFilters.From(_settings);
+        _renderer.SetFilters(filters);
+        _panel.SetFilters(filters);
+        _panel.SetAutoStart(_settings.StartWithWindows);
+        if (_settings.StartWithWindows) AutoStart.Apply(true); // pad bijwerken na verplaatsen
 
         if (_settings.ReplayEnabled)
         {
@@ -142,7 +198,7 @@ sealed class MainForm : Form
         _panel.Owner = this;
         if (_settings.Fullscreen) SetFullscreen(true);
         UpdateUi();
-        if (_settings.StatusBarVisible) ShowOverlay();
+        if (_settings.StatusBarVisible && !_trayWaiting) ShowOverlay();
         _uiTimer.Start();
         if (_settings.CheckForUpdates) _ = Task.Run(async () => { await Task.Delay(3000); await _updater.CheckAsync(); });
     }
@@ -183,6 +239,7 @@ sealed class MainForm : Form
     {
         if (_capture == null || _audio == null) return;
         CheckSessionEnd();
+        CheckTrayReveal();
         var (label, dot, pulse) = VideoState();
         var st = _capture.Status;
         var items = new List<StatusOverlay.Item> { new(label, pulse ? Theme.Text : Theme.TextMuted) };
@@ -267,6 +324,7 @@ sealed class MainForm : Form
             case Keys.Alt | Keys.Enter:
                 SetFullscreen(!_fullscreen); return true;
             case Keys.Escape:
+                if (_clips?.Active == true) { _clips.Cancel(); return true; }
                 if (_panel.Visible) _panel.Hide();
                 else if (_fullscreen) SetFullscreen(false);
                 return true;
@@ -286,6 +344,7 @@ sealed class MainForm : Form
             case Keys.U:
                 _ = InstallUpdate(); return true;
             case Keys.R:
+                if (_clips?.Active == true) { _clips.Cancel(); return true; }
                 _replay?.Toggle(); return true;
             case Keys.B:
                 _highlights?.MarkNow(); return true;
@@ -408,7 +467,7 @@ sealed class MainForm : Form
 
     void Toast(string text, string detail, bool warn = false)
     {
-        if (!IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+        if (!IsHandleCreated || WindowState == FormWindowState.Minimized || !Visible) return;
         _toast.Pop(this, () => RectangleToScreen(ClientRectangle), text, detail, warn);
     }
 
@@ -525,6 +584,8 @@ sealed class MainForm : Form
         RestoreCursor();
         UnregisterHotKey(Handle, HotkeyReplay);
         UnregisterHotKey(Handle, HotkeyMark);
+        _clips?.Cancel();
+        _tray?.Dispose(); _tray = null;
         _replay?.Cancel();
         _audio?.Dispose();
         _capture?.Dispose();
@@ -539,6 +600,67 @@ sealed class MainForm : Form
             card.ShowDialog();
         }
         base.OnFormClosing(e);
+    }
+
+    // ---------- systeemvak ----------
+
+    void CreateTray()
+    {
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("CaptureView openen", null, (_, _) => Reveal());
+        menu.Items.Add("Afsluiten", null, (_, _) => Close());
+        _tray = new NotifyIcon
+        {
+            Text = "CaptureView: wacht op beeld",
+            ContextMenuStrip = menu,
+            Visible = true,
+        };
+        try { _tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { _tray.Icon = SystemIcons.Application; }
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Reveal(); };
+    }
+
+    /// <summary>In het systeemvak: na 1,5 s ononderbroken beeld (PS5 aan) het venster tonen.</summary>
+    void CheckTrayReveal()
+    {
+        if (!_trayWaiting || _capture == null) return;
+        bool signal = _capture.SinceLastFrame.TotalMilliseconds < 500;
+        if (!signal) { _signalSince = DateTime.MaxValue; return; }
+        if (_signalSince == DateTime.MaxValue) _signalSince = DateTime.Now;
+        if ((DateTime.Now - _signalSince).TotalSeconds >= 1.5)
+        {
+            Log.Write("Beeld gevonden: venster tonen");
+            Reveal();
+        }
+    }
+
+    void Reveal()
+    {
+        bool wasWaiting = _trayWaiting;
+        _trayWaiting = false;
+        if (_tray != null) _tray.Text = "CaptureView";
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        if (wasWaiting && _settings.StatusBarVisible) ShowOverlay();
+    }
+
+    /// <summary>Sessie voorbij (lang geen beeld) en met Windows gestart: terug naar het systeemvak.</summary>
+    void HideToTray()
+    {
+        if (_tray == null || !Visible || !_settings.StartWithWindows) return;
+        if (_fullscreen) SetFullscreen(false);
+        _overlay.Hide(); _panel.Hide(); _toast.Hide();
+        _trayWaiting = true;
+        _signalSince = DateTime.MaxValue;
+        _tray.Text = "CaptureView: wacht op beeld";
+        Hide();
+        Log.Write("Geen beeld meer: terug naar het systeemvak");
+    }
+
+    void RefreshClips()
+    {
+        if (!_panel.Visible) return;
+        _ = Task.Run(() => ClipLibrary.List()).ContinueWith(t => BeginInvokeSafe(() => _panel.SetClips(t.Result)));
     }
 
     // ---------- sessiekaart ----------
@@ -577,7 +699,7 @@ sealed class MainForm : Form
             : since.TotalMinutes >= _settings.SessionCardIdleMinutes;
         if (!idle) return;
         var summary = BuildSummary();
-        if (summary == null) return;
+        if (summary == null) { HideToTray(); return; }
         _cardShownForSession = true;
         Log.Write($"Sessie klaar (geen signaal), kaart voor {SessionCard.Duration(summary.LiveTime)}");
         var card = new SessionCardWindow(summary, _settings);
@@ -588,5 +710,6 @@ sealed class MainForm : Form
         _tracker.Reset(_session);
         if (_highlights != null) _highlights.Session = _session;
         _cardShownForSession = false;
+        HideToTray();
     }
 }

@@ -11,6 +11,12 @@ namespace CaptureView;
 
 public enum PixelLayout { NV12, YUY2 }
 
+/// <summary>Beeldinstellingen voor de video-processor (zie <see cref="AppSettings"/>).</summary>
+public sealed record ImageFilters(int Sharpness = 0, int Brightness = 0, int Contrast = 0, int Saturation = 0, bool FullRange = false)
+{
+    public static ImageFilters From(AppSettings s) => new(s.Sharpness, s.Brightness, s.Contrast, s.Saturation, s.FullRange);
+}
+
 /// <summary>
 /// Zet ruwe capture-frames direct op de GPU: upload naar een texture, kleurconversie en schalen
 /// via de hardware video processor van de videokaart, en meteen presenteren (geen wachtrij).
@@ -231,11 +237,63 @@ public sealed unsafe class VideoRenderer : IDisposable
 
         _videoContext.VideoProcessorSetStreamFrameFormat(_vp, 0, VideoFrameFormat.Progressive);
         _videoContext.VideoProcessorSetStreamAutoProcessingMode(_vp, 0, false); // geen 'verbeteringen' van de driver
-        _videoContext.VideoProcessorSetStreamColorSpace1(_vp, 0,
-            _bt709 ? ColorSpaceType.YcbcrStudioG22LeftP709 : ColorSpaceType.YcbcrStudioG22LeftP601);
         _videoContext.VideoProcessorSetOutputColorSpace1(_vp, ColorSpaceType.RgbFullG22NoneP709);
         _videoContext.VideoProcessorSetOutputBackgroundColor(_vp, false, new VideoColor { Rgba = new VideoColorRgba { R = 0, G = 0, B = 0, A = 1 } });
         _outputView?.Dispose(); _outputView = null;
+        ApplyFilters();
+    }
+
+    // ---------- beeld: scherpte, kleur ----------
+
+    ImageFilters _filters = new();
+    bool _filtersLogged;
+
+    /// <summary>Nieuwe beeldinstellingen; het laatste frame wordt meteen opnieuw getekend.</summary>
+    public void SetFilters(ImageFilters f)
+    {
+        lock (_lock)
+        {
+            _filters = f;
+            ApplyFilters();
+            if (_hasFrame && !_replayMode) BltAndPresent();
+        }
+    }
+
+    void ApplyFilters()
+    {
+        if (_vp == null || _vpEnum == null) return;
+        var f = _filters;
+        ColorSpaceType cs = (_bt709, f.FullRange) switch
+        {
+            (true, false) => ColorSpaceType.YcbcrStudioG22LeftP709,
+            (true, true) => ColorSpaceType.YcbcrFullG22LeftP709,
+            (false, false) => ColorSpaceType.YcbcrStudioG22LeftP601,
+            _ => ColorSpaceType.YcbcrFullG22LeftP601,
+        };
+        _videoContext.VideoProcessorSetStreamColorSpace1(_vp, 0, cs);
+
+        var caps = _vpEnum.VideoProcessorCaps;
+        var log = new List<string>();
+        Set(VideoProcessorFilter.EdgeEnhancement, VideoProcessorFilterCaps.EdgeEnhancement, f.Sharpness, fromZero: true);
+        Set(VideoProcessorFilter.Brightness, VideoProcessorFilterCaps.Brightness, f.Brightness, fromZero: false);
+        Set(VideoProcessorFilter.Contrast, VideoProcessorFilterCaps.Contrast, f.Contrast, fromZero: false);
+        Set(VideoProcessorFilter.Saturation, VideoProcessorFilterCaps.Saturation, f.Saturation, fromZero: false);
+        if (!_filtersLogged) { _filtersLogged = true; Log.Write("Beeldfilters: " + string.Join(", ", log)); }
+
+        // value: scherpte 0…100 (vanaf het minimum), de rest -50…+50 rond de standaardwaarde van de driver.
+        void Set(VideoProcessorFilter filter, VideoProcessorFilterCaps cap, int value, bool fromZero)
+        {
+            if ((caps.FilterCaps & cap) == 0) { log.Add($"{filter} niet ondersteund"); return; }
+            _vpEnum.GetVideoProcessorFilterRange(filter, out var r).CheckError();
+            int level = fromZero
+                ? r.Minimum + (int)Math.Round((r.Maximum - r.Minimum) * value / 100.0)
+                : value >= 0
+                    ? r.Default + (int)Math.Round((r.Maximum - r.Default) * value / 50.0)
+                    : r.Default + (int)Math.Round((r.Default - r.Minimum) * value / 50.0);
+            bool enable = fromZero ? value > 0 : value != 0;
+            _videoContext.VideoProcessorSetStreamFilter(_vp, 0, filter, enable, level);
+            log.Add($"{filter} {r.Minimum}..{r.Maximum} (std {r.Default})");
+        }
     }
 
     void ReleaseInput()

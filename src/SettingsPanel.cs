@@ -13,7 +13,9 @@ sealed class SettingsPanel : Form
     public event Action? ReconnectClicked;
     public event Action? UpdateClicked;
 
-    const int W = 400;
+    const int W = 800;        // twee kolommen van 400
+    const int ColW = 400;
+    const int Rx = ColW;      // linkerrand rechterkolom (de 20 px Pad links ervan is de goot)
     const int Pad = 20;
     const int RowH = 36;
     const int MaxRows = 5;
@@ -107,23 +109,43 @@ sealed class SettingsPanel : Form
         _closeRect = new Rectangle(W - Pad - 24, y, 24, 24);
         y += 66;                                  // titel + bron
         y += 28;                                  // sectiekop beeld
+        int top = y;
+        const int LW = ColW - 2 * Pad, RW = W - Rx - Pad;
+
+        // ---- linkerkolom: beeldstand, geluid, beeld ----
         int rows = Math.Min(MaxRows, Math.Max(1, RowCount));
-        _listRect = new Rectangle(Pad - 6, y, W - 2 * Pad + 12, rows * RowH);
+        _listRect = new Rectangle(Pad - 6, y, LW + 12, rows * RowH);
         y += _listRect.Height + 20;
         y += 28;                                  // sectiekop geluid
-        _muteRect = new Rectangle(Pad, y, W - 2 * Pad, 32); y += 40;
-        _volRect = new Rectangle(Pad, y, W - 2 * Pad, 40); y += 48;
-        _delayRect = new Rectangle(Pad, y, W - 2 * Pad, 40); y += 56;
-        y += 28;                                  // sectiekop hoogtepunten
-        _hlRect = new Rectangle(Pad, y, W - 2 * Pad, 32); y += 40;
-        _sensRect = new Rectangle(Pad, y, W - 2 * Pad, 40); y += 48;
-        _clipsRect = new Rectangle(Pad, y, (W - 2 * Pad - 20) / 2, 40);
-        _diskRect = new Rectangle(_clipsRect.Right + 20, y, (W - 2 * Pad - 20) / 2, 40); y += 56;
-        _reconnectRect = new Rectangle(Pad, y, 160, 32);
+        _muteRect = new Rectangle(Pad, y, LW, 32); y += 40;
+        _volRect = new Rectangle(Pad, y, LW, 40); y += 48;
+        _delayRect = new Rectangle(Pad, y, LW, 40); y += 56;
+        y += 28;                                  // sectiekop beeld
+        _resetRect = new Rectangle(ColW - Pad - 80, y - 28, 80, 22);
+        _sharpRect = new Rectangle(Pad, y, LW, 40); y += 48;
+        _brightRect = new Rectangle(Pad, y, LW, 40); y += 48;
+        _contrastRect = new Rectangle(Pad, y, LW, 40); y += 48;
+        _satRect = new Rectangle(Pad, y, LW, 40); y += 48;
+        _rangeRect = new Rectangle(Pad, y, LW, 32); y += 32 + Pad;
+        int left = y;
+
+        // ---- rechterkolom: hoogtepunten, clips, opstarten ----
+        y = top;
+        _hlRect = new Rectangle(Rx, y, RW, 32); y += 40;
+        _sensRect = new Rectangle(Rx, y, RW, 40); y += 48;
+        _clipsRect = new Rectangle(Rx, y, (RW - 20) / 2, 40);
+        _diskRect = new Rectangle(_clipsRect.Right + 20, y, (RW - 20) / 2, 40); y += 56;
+        y += 28;                                  // sectiekop clips
+        _folderRect = new Rectangle(W - Pad - 90, y - 28, 90, 22);
+        _galleryRect = new Rectangle(Rx - 6, y, RW + 12, ClipRows * ClipRowH);
+        y += _galleryRect.Height + 20;
+        y += 28;                                  // sectiekop opstarten
+        _autoRect = new Rectangle(Rx, y, RW, 32); y += 48;
+        _reconnectRect = new Rectangle(Rx, y, 160, 32);
         _updateRect = new Rectangle(W - Pad - 190, y, 190, 32);
         y += 32 + 20;
         y += 104;                                 // sneltoetsen
-        Height = y;
+        Height = Math.Max(left, y);
     }
 
     // ---------- tekenen ----------
@@ -164,12 +186,17 @@ sealed class SettingsPanel : Form
         if (!string.IsNullOrEmpty(_audioStatus))
         {
             var sz = g.MeasureString(_audioStatus, _small);
-            g.DrawString(_audioStatus, _small, muted, W - Pad - sz.Width, y + 3);
+            g.DrawString(_audioStatus, _small, muted, ColW - Pad - sz.Width, y + 3);
         }
         DrawToggle(g, _muteRect, "Geluid afspelen", !_muted, text);
         DrawSlider(g, _volRect, "Volume", $"{Math.Round(_volume * 100)}%", _volume, text, muted);
         DrawSlider(g, _delayRect, "Geluid vertragen", _delay == 0 ? "uit" : $"{_delay} ms", _delay / 300f, text, muted);
         DrawHighlights(g, text, muted);
+        DrawPicture(g, text, muted);
+        DrawGallery(g, text, muted, accent);
+        g.DrawString("Opstarten", _section, text, Rx - 1, _autoRect.Y - 28);
+        DrawToggle(g, _autoRect, "Met Windows starten, tonen bij beeld", _autoStart, text);
+        using (var sep = new Pen(Theme.Border)) g.DrawLine(sep, ColW - Pad / 2, _listRect.Y - 28, ColW - Pad / 2, Height - Pad);
 
         // Knop
         using (var path = Theme.RoundRect(_reconnectRect, 6))
@@ -201,14 +228,14 @@ sealed class SettingsPanel : Form
 
         // Sneltoetsen
         int ky = _reconnectRect.Bottom + 22;
-        using (var sep = new Pen(Theme.Border)) g.DrawLine(sep, Pad, ky - 10, W - Pad, ky - 10);
+        using (var sep = new Pen(Theme.Border)) g.DrawLine(sep, Rx, ky - 10, W - Pad, ky - 10);
         (string k, string d)[] keys = [("F11", "volledig scherm"), ("M", "geluid"), ("S", "statusbalk"), ("Tab", "dit paneel"), ("1", "ware grootte"), ("R", "nog een keer"), ("B", "moment bewaren"), ("Esc", "terug")];
-        float kx = Pad; float row = ky;
+        float kx = Rx; float row = ky;
         foreach (var (k, d) in keys)
         {
             float kw = g.MeasureString(k, _kbd).Width + 8;
             float dw = g.MeasureString(d, _small).Width;
-            if (kx + kw + dw + 4 > W - Pad) { kx = Pad; row += 26; }
+            if (kx + kw + dw + 4 > W - Pad) { kx = Rx; row += 26; }
             var kr = new RectangleF(kx, row, kw, 20);
             using (var p = Theme.RoundRect(kr, 4))
             using (var b = new SolidBrush(Theme.Surface))
@@ -323,19 +350,24 @@ sealed class SettingsPanel : Form
         int row = RowAt(e.Location);
         bool hc = _closeRect.Contains(e.Location), hr = _reconnectRect.Contains(e.Location);
         bool hu = _updateClickable && _updateRect.Contains(e.Location);
-        if (row != _hoverRow || hc != _hoverClose || hr != _hoverReconnect || hu != _hoverUpdate)
+        int hcl = ClipAt(e.Location);
+        bool hf = _folderRect.Contains(e.Location), hres = _filters != new ImageFilters() && _resetRect.Contains(e.Location);
+        if (row != _hoverRow || hc != _hoverClose || hr != _hoverReconnect || hu != _hoverUpdate
+            || hcl != _hoverClip || hf != _hoverFolder || hres != _hoverReset)
         {
             _hoverRow = row; _hoverClose = hc; _hoverReconnect = hr; _hoverUpdate = hu;
+            _hoverClip = hcl; _hoverFolder = hf; _hoverReset = hres;
             Invalidate();
         }
-        bool clickable = row != -2 || hc || hr || hu || _muteRect.Contains(e.Location) || _hlRect.Contains(e.Location) || SliderHit(e.Location) != null;
+        bool clickable = row != -2 || hc || hr || hu || hcl >= 0 || hf || hres || _muteRect.Contains(e.Location)
+            || _hlRect.Contains(e.Location) || _rangeRect.Contains(e.Location) || _autoRect.Contains(e.Location) || SliderHit(e.Location) != null;
         Cursor = clickable ? Cursors.Hand : Cursors.Default;
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        _hoverRow = -2; _hoverClose = _hoverReconnect = false;
+        _hoverRow = -2; _hoverClose = _hoverReconnect = _hoverFolder = _hoverReset = false; _hoverClip = -1;
         Invalidate();
     }
 
@@ -345,7 +377,8 @@ sealed class SettingsPanel : Form
         var d = Rectangle.Inflate(new Rectangle(_delayRect.X, _delayRect.Y + 20, _delayRect.Width, 20), 6, 4);
         if (v.Contains(p)) return "vol";
         if (d.Contains(p)) return "delay";
-        foreach (var (name, r) in new[] { ("sens", _sensRect), ("clips", _clipsRect), ("disk", _diskRect) })
+        foreach (var (name, r) in new[] { ("sens", _sensRect), ("clips", _clipsRect), ("disk", _diskRect),
+                     ("sharp", _sharpRect), ("bright", _brightRect), ("contrast", _contrastRect), ("sat", _satRect) })
             if (Rectangle.Inflate(new Rectangle(r.X, r.Y + 20, r.Width, 20), 6, 4).Contains(p)) return name;
         return null;
     }
@@ -373,7 +406,7 @@ sealed class SettingsPanel : Form
     void DrawHighlights(Graphics g, Brush text, Brush muted)
     {
         int y = _hlRect.Y - 28;
-        g.DrawString("Hoogtepunten", _section, text, Pad - 1, y);
+        g.DrawString("Hoogtepunten", _section, text, Rx - 1, y);
         if (_hlStatus.Length > 0)
         {
             var sz = g.MeasureString(_hlStatus, _small);
@@ -386,11 +419,130 @@ sealed class SettingsPanel : Form
         DrawSlider(g, _diskRect, "Schijfruimte", DiskLabel(_diskMb), di / (float)(DiskSteps.Length - 1), text, muted);
     }
 
+    // ---------- beeld ----------
+
+    public event Action<ImageFilters>? FiltersChanged;
+    Rectangle _sharpRect, _brightRect, _contrastRect, _satRect, _rangeRect, _resetRect;
+    ImageFilters _filters = new();
+    bool _hoverReset;
+
+    public void SetFilters(ImageFilters f)
+    {
+        if (_drag != null || f == _filters) return;
+        _filters = f;
+        Invalidate();
+    }
+
+    static string Signed(int v) => v == 0 ? "0" : v > 0 ? $"+{v}" : $"−{-v}";
+
+    void DrawPicture(Graphics g, Brush text, Brush muted)
+    {
+        g.DrawString("Beeld", _section, text, Pad - 1, _sharpRect.Y - 28);
+        if (_filters != new ImageFilters())
+        {
+            using var rb = new SolidBrush(_hoverReset ? Theme.Text : Theme.TextMuted);
+            var rs = g.MeasureString("Standaard", _small);
+            g.DrawString("Standaard", _small, rb, _resetRect.Right - rs.Width, _resetRect.Y + 3);
+        }
+        var f = _filters;
+        DrawSlider(g, _sharpRect, "Scherpte", f.Sharpness == 0 ? "uit" : $"{f.Sharpness}%", f.Sharpness / 100f, text, muted);
+        DrawSlider(g, _brightRect, "Helderheid", Signed(f.Brightness), (f.Brightness + 50) / 100f, text, muted);
+        DrawSlider(g, _contrastRect, "Contrast", Signed(f.Contrast), (f.Contrast + 50) / 100f, text, muted);
+        DrawSlider(g, _satRect, "Verzadiging", Signed(f.Saturation), (f.Saturation + 50) / 100f, text, muted);
+        DrawToggle(g, _rangeRect, "Volledig kleurbereik (0–255)", f.FullRange, text);
+    }
+
+    // ---------- clips ----------
+
+    public sealed record ClipItem(string Path, string Label, string Detail);
+    public event Action<ClipItem>? ClipClicked;
+    public event Action? FolderClicked;
+    const int ClipRows = 4, ClipRowH = 32;
+    Rectangle _galleryRect, _folderRect;
+    IReadOnlyList<ClipItem> _clipItems = [];
+    int _clipScroll, _hoverClip = -1;
+    bool _hoverFolder;
+
+    public void SetClips(IReadOnlyList<ClipItem> clips)
+    {
+        _clipItems = clips;
+        _clipScroll = Math.Clamp(_clipScroll, 0, Math.Max(0, clips.Count - ClipRows));
+        Invalidate();
+    }
+
+    int ClipAt(Point p)
+    {
+        if (!_galleryRect.Contains(p)) return -1;
+        int i = (p.Y - _galleryRect.Y) / ClipRowH + _clipScroll;
+        return i < _clipItems.Count ? i : -1;
+    }
+
+    void DrawGallery(Graphics g, Brush text, Brush muted, Brush accent)
+    {
+        g.DrawString("Clips", _section, text, Rx - 1, _galleryRect.Y - 28);
+        using (var fb = new SolidBrush(_hoverFolder ? Theme.Text : Theme.TextMuted))
+        {
+            var fs = g.MeasureString("Map openen", _small);
+            g.DrawString("Map openen", _small, fb, _folderRect.Right - fs.Width, _folderRect.Y + 3);
+        }
+        if (_clipItems.Count == 0)
+        {
+            g.DrawString("Nog geen clips. Druk op B om een moment te bewaren.", _small, muted, Rx, _galleryRect.Y + 8);
+            return;
+        }
+        for (int i = 0; i < ClipRows; i++)
+        {
+            int idx = i + _clipScroll;
+            if (idx >= _clipItems.Count) break;
+            var c = _clipItems[idx];
+            var r = new Rectangle(_galleryRect.X, _galleryRect.Y + i * ClipRowH, _galleryRect.Width, ClipRowH - 2);
+            bool hover = idx == _hoverClip;
+            if (hover)
+            {
+                using var p = Theme.RoundRect(r, 6);
+                using var b = new SolidBrush(Theme.SurfaceHover);
+                g.FillPath(b, p);
+            }
+            float ty = r.Y + (r.Height - 18) / 2f;
+            g.DrawString(Theme.IconPlay, _icon, hover ? accent : muted, r.X + 8, r.Y + (r.Height - 14) / 2f);
+            g.DrawString(c.Label, _body, text, r.X + 32, ty);
+            var ds = g.MeasureString(c.Detail, _small);
+            g.DrawString(c.Detail, _small, muted, r.Right - 10 - ds.Width, ty + 1.5f);
+        }
+        if (_clipItems.Count > ClipRows)
+        {
+            float h = Math.Max(16, _galleryRect.Height * (float)ClipRows / _clipItems.Count);
+            float t = _galleryRect.Y + (_galleryRect.Height - h) * _clipScroll / Math.Max(1, _clipItems.Count - ClipRows);
+            using var b = new SolidBrush(Theme.Border);
+            using var p = Theme.RoundRect(new RectangleF(_galleryRect.Right + 2, t, 3, h), 1.5f);
+            g.FillPath(b, p);
+        }
+    }
+
+    // ---------- opstarten ----------
+
+    public event Action<bool>? AutoStartToggled;
+    Rectangle _autoRect;
+    bool _autoStart;
+
+    public void SetAutoStart(bool on)
+    {
+        if (_autoStart == on) return;
+        _autoStart = on;
+        Invalidate();
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
         if (_closeRect.Contains(e.Location)) { Hide(); return; }
+        if (_folderRect.Contains(e.Location)) { FolderClicked?.Invoke(); return; }
+        if (_filters != new ImageFilters() && _resetRect.Contains(e.Location)) { _filters = new(); FiltersChanged?.Invoke(_filters); Invalidate(); return; }
+        if (_rangeRect.Contains(e.Location)) { _filters = _filters with { FullRange = !_filters.FullRange }; FiltersChanged?.Invoke(_filters); Invalidate(); return; }
+        if (_autoRect.Contains(e.Location)) { _autoStart = !_autoStart; AutoStartToggled?.Invoke(_autoStart); Invalidate(); return; }
+        int clip = ClipAt(e.Location);
+        if (clip >= 0) { ClipClicked?.Invoke(_clipItems[clip]); return; }
         if (_reconnectRect.Contains(e.Location)) { ReconnectClicked?.Invoke(); return; }
         if (_updateClickable && _updateRect.Contains(e.Location)) { UpdateClicked?.Invoke(); return; }
         if (_muteRect.Contains(e.Location)) { _muted = !_muted; MuteChanged?.Invoke(_muted); Invalidate(); return; }
@@ -420,9 +572,25 @@ sealed class SettingsPanel : Form
 
     void DragTo(int x)
     {
-        var r = _drag switch { "vol" => _volRect, "sens" => _sensRect, "clips" => _clipsRect, "disk" => _diskRect, _ => _delayRect };
+        var r = _drag switch
+        {
+            "vol" => _volRect, "sens" => _sensRect, "clips" => _clipsRect, "disk" => _diskRect,
+            "sharp" => _sharpRect, "bright" => _brightRect, "contrast" => _contrastRect, "sat" => _satRect, _ => _delayRect,
+        };
         float f = Math.Clamp((x - r.X) / (float)r.Width, 0f, 1f);
-        if (_drag == "vol") { _volume = f; VolumeChanged?.Invoke(f); }
+        int signed = (int)Math.Round(f * 100) - 50;
+        if (_drag is "sharp" or "bright" or "contrast" or "sat")
+        {
+            var nf = _drag switch
+            {
+                "sharp" => _filters with { Sharpness = (int)Math.Round(f * 20) * 5 },
+                "bright" => _filters with { Brightness = signed },
+                "contrast" => _filters with { Contrast = signed },
+                _ => _filters with { Saturation = signed },
+            };
+            if (nf != _filters) { _filters = nf; FiltersChanged?.Invoke(nf); }
+        }
+        else if (_drag == "vol") { _volume = f; VolumeChanged?.Invoke(f); }
         else if (_drag == "sens") _sens = 1 + (int)Math.Round(f * 9);
         else if (_drag == "clips") _maxClips = 5 + (int)Math.Round(f * 45);
         else if (_drag == "disk") _diskMb = DiskSteps[(int)Math.Round(f * (DiskSteps.Length - 1))];
@@ -433,6 +601,13 @@ sealed class SettingsPanel : Form
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        if (_galleryRect.Contains(e.Location))
+        {
+            _clipScroll = Math.Clamp(_clipScroll - Math.Sign(e.Delta), 0, Math.Max(0, _clipItems.Count - ClipRows));
+            _hoverClip = ClipAt(e.Location);
+            Invalidate();
+            return;
+        }
         int visible = _listRect.Height / RowH;
         _scroll = Math.Clamp(_scroll - Math.Sign(e.Delta), 0, Math.Max(0, RowCount - visible));
         _hoverRow = RowAt(PointToClient(MousePosition));

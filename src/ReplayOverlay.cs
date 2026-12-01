@@ -25,6 +25,7 @@ public sealed class ReplayOverlay : IDisposable
     double _barsOutStart = -1, _fadeStart = -1, _fadeDuration = 0.5, _liveStart = -1;
     public double Progress { get; set; }
     public string SpeedLabel { get; init; } = "0,5×";
+    public string Caption { get; init; } = "Nog een keer.";
 
     // Device-resources (lazy, op de render-thread onder de renderer-lock)
     ID2D1SolidColorBrush? _brush;
@@ -145,7 +146,7 @@ public sealed class ReplayOverlay : IDisposable
         ReleaseText();
         _builtForHeight = h;
         float s = h / 1080f;
-        using (var f = Theme.SerifFont(Math.Max(14f, 46f * s))) _caption = TextBitmap(dc, "Nog een keer.", f, Theme.Text, out _capW, out _capH);
+        using (var f = Theme.SerifFont(Math.Max(14f, 46f * s))) _caption = TextBitmap(dc, Caption, f, Theme.Text, out _capW, out _capH);
         using (var f = Theme.SerifFont(Math.Max(10f, 24f * s))) _speed = TextBitmap(dc, SpeedLabel, f, Theme.TextMuted, out _spdW, out _spdH);
         using (var f = Theme.SerifFont(Math.Max(10f, 22f * s), FontStyle.Bold)) _live = TextBitmap(dc, "LIVE", f, Theme.Text, out _liveW, out _liveH);
     }
