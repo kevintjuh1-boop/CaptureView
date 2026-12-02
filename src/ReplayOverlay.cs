@@ -24,7 +24,8 @@ public sealed class ReplayOverlay : IDisposable
     readonly double _start;
     double _barsOutStart = -1, _fadeStart = -1, _fadeDuration = 0.5, _liveStart = -1;
     public double Progress { get; set; }
-    public string SpeedLabel { get; init; } = "0,5×";
+    public string SpeedLabel { get; set; } = "0,5×"; // rechts in de onderste balk; mag tijdens het afspelen veranderen
+    string? _builtSpeed;
     public string Caption { get; init; } = "Nog een keer.";
 
     // Device-resources (lazy, op de render-thread onder de renderer-lock)
@@ -142,12 +143,19 @@ public sealed class ReplayOverlay : IDisposable
     void EnsureResources(ID2D1DeviceContext dc, int h)
     {
         _brush ??= dc.CreateSolidColorBrush(new Color4(1, 1, 1, 1));
+        if (_caption != null && _builtForHeight == h && !ReferenceEquals(_builtSpeed, SpeedLabel))
+        {
+            _speed?.Dispose();
+            _builtSpeed = SpeedLabel;
+            using var sf = Theme.SerifFont(Math.Max(10f, 24f * (h / 1080f)));
+            _speed = TextBitmap(dc, _builtSpeed, sf, Theme.TextMuted, out _spdW, out _spdH);
+        }
         if (_builtForHeight == h && _caption != null) return;
         ReleaseText();
         _builtForHeight = h;
         float s = h / 1080f;
         using (var f = Theme.SerifFont(Math.Max(14f, 46f * s))) _caption = TextBitmap(dc, Caption, f, Theme.Text, out _capW, out _capH);
-        using (var f = Theme.SerifFont(Math.Max(10f, 24f * s))) _speed = TextBitmap(dc, SpeedLabel, f, Theme.TextMuted, out _spdW, out _spdH);
+        using (var f = Theme.SerifFont(Math.Max(10f, 24f * s))) _speed = TextBitmap(dc, _builtSpeed = SpeedLabel, f, Theme.TextMuted, out _spdW, out _spdH);
         using (var f = Theme.SerifFont(Math.Max(10f, 22f * s), FontStyle.Bold)) _live = TextBitmap(dc, "LIVE", f, Theme.Text, out _liveW, out _liveH);
     }
 

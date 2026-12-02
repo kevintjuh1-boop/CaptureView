@@ -87,8 +87,11 @@ sealed class MainForm : Form
         _panel.ClipClicked += c =>
         {
             if (_clips == null || !File.Exists(c.Path)) { RefreshClips(); return; }
+            _panel.Hide();
+            Activate();
             _replay?.Cancel();
             _clips.Play(c.Path, c.Label);
+            Toast("Clip terugkijken", "Spatie pauze  ·  ← → 5 s  ·  ↑ ↓ snelheid  ·  Esc live");
         };
         _panel.FolderClicked += () =>
         {
@@ -168,6 +171,7 @@ sealed class MainForm : Form
         _audio = new AudioPassthrough(() => _settings.AudioDevice, _settings.Volume, _settings.Muted, _settings.AudioDelayMs);
         _audio.StatusChanged += () => BeginInvokeSafe(UpdateUi);
         _clips = new ClipPlayer(_renderer, _audio);
+        _clips.Failed += reason => BeginInvokeSafe(() => Toast("Clip afspelen lukte niet", reason, warn: true));
         var filters = ImageFilters.From(_settings);
         _renderer.SetFilters(filters);
         _panel.SetFilters(filters);
@@ -316,6 +320,19 @@ sealed class MainForm : Form
 
     bool HandleKey(Keys key)
     {
+        // Clip terugkijken: bediening zoals de LivePlay-speler. Alleen zolang er een clip speelt;
+        // daarbuiten doen deze toetsen niets en blijft het scherm puur gameplay.
+        if (_clips?.Active == true)
+        {
+            switch (key)
+            {
+                case Keys.Space: _clips.TogglePause(); return true;
+                case Keys.Left: _clips.SeekBy(-5); return true;
+                case Keys.Right: _clips.SeekBy(5); return true;
+                case Keys.Up:
+                case Keys.Down: _clips.ToggleSpeed(); return true;
+            }
+        }
         switch (key)
         {
             case Keys.F11:

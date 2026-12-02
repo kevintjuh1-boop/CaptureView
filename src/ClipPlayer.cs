@@ -33,6 +33,20 @@ sealed class ClipPlayer
 
     public void Cancel() => _cancel = true;
 
+    // Bediening (zoals de LivePlay-speler): alleen actief zolang er een clip speelt.
+    volatile bool _pauseRequest;
+    long _seekRequest;              // 100 ns, opgeteld; 0 = niets
+    volatile int _speedRequest;     // 0 = niets, 1 = 1×, 2 = 0,5×
+
+    /// <summary>Meldt (op de clip-thread) dat afspelen niet lukte; het beeld is dan al terug naar live.</summary>
+    public event Action<string>? Failed;
+
+    public void TogglePause() => _pauseRequest = true;
+    public void SeekBy(double seconds) => Interlocked.Add(ref _seekRequest, (long)(seconds * 10_000_000));
+    public void ToggleSpeed() => _speedRequest = 3;
+
+    static string Clock(double s) { int t = (int)Math.Max(0, s); return $"{t / 60}:{t % 60:00}"; }
+
     [DllImport("winmm.dll")] static extern int timeBeginPeriod(int ms);
     [DllImport("winmm.dll")] static extern int timeEndPeriod(int ms);
 
@@ -126,29 +140,82 @@ sealed class ClipPlayer
                 }
             }
 
+            // Waakhond: geen eerste beeld = meteen melden; live blijft gewoon staan (de "handoff": de
+            // herhaal-laag gaat pas over het live beeld heen als het eerste clip-frame klaar is).
             var pending = Next();
-            if (pending == null) { Log.Write("Clip: geen beeld"); return; }
+            if (pending == null) { Log.Write("Clip: geen beeld"); Failed?.Invoke("De clip bevat geen beeld."); return; }
             long vStart = pending.SampleTime;
             long vEnd = duration > 0 ? duration : vStart + 15 * 10_000_000L;
+            double total = Math.Max(0.1, (vEnd - vStart) / 1e7);
+            const long FrameTol = 10_000_000 / 120;
 
-            var overlay = new ReplayOverlay(VideoRenderer.Now) { Caption = "Terugkijken.", SpeedLabel = caption };
+            // Naar een tijd springen: de reader zet zich op het keyframe ervoor, daarna doordecoderen tot het doel.
+            IMFSample? SeekTo(double seconds)
+            {
+                long target = vStart + (long)(seconds * 1e7);
+                reader!.SetCurrentPosition(target);
+                while (true)
+                {
+                    var s = Next();
+                    if (s == null) return null;
+                    if (s.SampleTime + FrameTol < target) { s.Dispose(); continue; }
+                    return s;
+                }
+            }
+
+            bool paused = false;
+            double speed = 1, pos = 0;
+            _pauseRequest = false; _speedRequest = 0; Interlocked.Exchange(ref _seekRequest, 0);
+            string Label() => $"{caption}  ·  {Clock(pos)} / {Clock(total)}" + (speed < 1 ? "  ·  0,5×" : "") + (paused ? "  ·  pauze" : "");
+
+            var overlay = new ReplayOverlay(VideoRenderer.Now) { Caption = "Terugkijken.", SpeedLabel = Label() };
             _renderer.BeginReplay(overlay);
-            if (audio.Length > 0) _audio.StartReplay(audio, rate, ch, 1.0, 0.7f);
+            if (audio.Length > 0) _audio.StartClip(audio, rate, ch);
             started = true;
 
-            double t0 = VideoRenderer.Now, tick = 1.0 / 60, nextTick = t0;
+            double last = VideoRenderer.Now, tick = 1.0 / 60, nextTick = last;
             while (!_cancel)
             {
-                long mediaT = vStart + (long)((VideoRenderer.Now - t0) * 10_000_000);
-                overlay.Progress = (double)(mediaT - vStart) / Math.Max(1, vEnd - vStart);
+                double now = VideoRenderer.Now, dt = now - last;
+                last = now;
+
+                if (_pauseRequest)
+                {
+                    _pauseRequest = false;
+                    paused = !paused;
+                    _audio.ClipPaused(paused);
+                }
+                if (_speedRequest != 0)
+                {
+                    _speedRequest = 0;
+                    speed = speed < 1 ? 1 : 0.5;
+                    _audio.ClipSpeed(speed);
+                }
+                long seek = Interlocked.Exchange(ref _seekRequest, 0);
+                if (seek != 0)
+                {
+                    double target = Math.Clamp(pos + seek / 1e7, 0, Math.Max(0, total - 0.1));
+                    pending?.Dispose();
+                    pending = SeekTo(target);
+                    pos = target;
+                    _audio.ClipSeek(target);
+                    if (pending != null) { Show(pending, w, h, stride); pending.Dispose(); pending = Next(); }
+                }
+                if (!paused) pos = Math.Min(total, pos + dt * speed);
+
+                long mediaT = vStart + (long)(pos * 1e7);
                 while (pending != null && pending.SampleTime <= mediaT)
                 {
                     Show(pending, w, h, stride);
                     pending.Dispose();
                     pending = Next();
                 }
+                overlay.Progress = pos / total;
+                var label = Label();
+                if (label != overlay.SpeedLabel) overlay.SpeedLabel = label;
                 _renderer.RenderReplay();
-                if (pending == null) break;
+                if (pending == null && !paused && pos >= total) break;
+
                 nextTick += tick;
                 double wait = nextTick - VideoRenderer.Now;
                 if (wait > 0.002) Thread.Sleep((int)(wait * 1000));
@@ -169,6 +236,7 @@ sealed class ClipPlayer
         {
             Log.Write("Clip afspelen mislukt: " + ex);
             if (started) { _audio.EndReplay(); _renderer.EndReplay(0.2); }
+            Failed?.Invoke(ex is FileNotFoundException ? "Het bestand bestaat niet meer." : "Afspelen lukte niet.");
         }
         finally
         {

@@ -211,6 +211,10 @@ public sealed class AudioPassthrough : IDisposable
     }
 
     /// <summary>Herhaling klaar: buffergeluid uit, live komt rustig terug.</summary>
+    public void StartClip(float[] data, int rate, int channels) => _mixer?.Start(data, rate, channels, 1.0, 0.85f, hold: true);
+    public void ClipPaused(bool p) => _mixer?.SetPaused(p);
+    public void ClipSeek(double seconds) => _mixer?.Seek(seconds);
+    public void ClipSpeed(double speed) => _mixer?.SetSpeed(speed);
     public void EndReplay() => _mixer?.Stop();
 
     MMDevice? _renderDevice;
