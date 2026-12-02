@@ -19,8 +19,11 @@ public sealed record VideoMode(int NativeIndex, Guid Subtype, int Width, int Hei
     /// onzinnige standen aan (1920×2160, 4K op 18 fps) die de USB-bandbreedte niet halen.
     /// Daarom eerst: 16:9, hoogstens 1080p (het maximum van Discord) en vloeiend (≥50 fps);
     /// daarbinnen de hoogste resolutie, dan fps, dan ongecomprimeerd.
+    /// Kaarten die 1440p echt halen (Elgato) mogen tot 1440p (Discord Nitro); nooit boven 60 fps,
+    /// want meer stuurt Discord niet door.
     /// </summary>
-    public bool IsRecommended => Width * 9 == Height * 16 && Height <= 1080 && Fps >= 49.5;
+    public int MaxRecommendedHeight { get; init; } = 1080;
+    public bool IsRecommended => Width * 9 == Height * 16 && Height <= MaxRecommendedHeight && Fps >= 49.5 && Fps <= 60.5;
     public (int, int, long, double, int) Score => (
         IsRecommended ? 1 : 0,
         Fps >= 49.5 ? 1 : 0,

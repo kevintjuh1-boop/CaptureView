@@ -250,7 +250,11 @@ public sealed class VideoCapture : IDisposable
                 {
                     var (w, h) = MfGuids.Unpack(mt.GetUInt64(MfGuids.MT_FRAME_SIZE));
                     var (n, d) = MfGuids.Unpack(mt.GetUInt64(MfGuids.MT_FRAME_RATE));
-                    modes.Add(new VideoMode(i, mt.GetGUID(MfGuids.MT_SUBTYPE), w, h, (uint)n, (uint)d));
+                    modes.Add(new VideoMode(i, mt.GetGUID(MfGuids.MT_SUBTYPE), w, h, (uint)n, (uint)d)
+                    {
+                        // Goedkope kaarten bieden standen boven 1080p aan die ze niet halen; Elgato wel.
+                        MaxRecommendedHeight = _name.Contains("Elgato", StringComparison.OrdinalIgnoreCase) ? 1440 : 1080,
+                    });
                 }
             }
             if (modes.Count == 0) throw new InvalidOperationException("De kaart biedt geen beeldstanden aan.");

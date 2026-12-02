@@ -391,7 +391,7 @@ public sealed unsafe class VideoRenderer : IDisposable
         {
             // Opstarten kost even (driver laden): buiten de lock, zodat het live beeld doorloopt.
             ring.Width = w; ring.Height = h; ring.FpsNum = num; ring.FpsDen = den;
-            int bitrate = h >= 1000 ? 16_000_000 : h >= 700 ? 10_000_000 : 6_000_000;
+            int bitrate = h >= 1400 ? 24_000_000 : h >= 1000 ? 16_000_000 : h >= 700 ? 10_000_000 : 6_000_000;
             var enc = H264Encoder.TryCreate(_device, w, h, num, den, ring, bitrate);
             H264Encoder? discard = null;
             lock (_lock)
