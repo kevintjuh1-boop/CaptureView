@@ -78,6 +78,7 @@ sealed class SettingsPanel : Form
         _device = device;
         _modes = modes;
         _scroll = Math.Clamp(_scroll, 0, Math.Max(0, modes.Count + 1 - MaxRows));
+        if (_info is { Visible: true }) _info.SetData(device, modes, _activeKey);
         Layout2();
         Invalidate();
     }
@@ -115,6 +116,7 @@ sealed class SettingsPanel : Form
         // ---- linkerkolom: beeldstand, geluid, beeld ----
         int rows = Math.Min(MaxRows, Math.Max(1, RowCount));
         _listRect = new Rectangle(Pad - 6, y, LW + 12, rows * RowH);
+        _infoRect = new Rectangle(ColW - Pad - 100, y - 28, 100, 22);
         y += _listRect.Height + 20;
         y += 28;                                  // sectiekop geluid
         _muteRect = new Rectangle(Pad, y, LW, 32); y += 40;
@@ -178,6 +180,11 @@ sealed class SettingsPanel : Form
         // Beeldstand
         int y = _listRect.Y - 28;
         g.DrawString("Beeldstand", _section, text, Pad - 1, y);
+        using (var ib = new SolidBrush(_hoverInfo ? Theme.Text : Theme.TextMuted))
+        {
+            var isz = g.MeasureString("Kaartdetails", _small);
+            g.DrawString("Kaartdetails", _small, ib, _infoRect.Right - isz.Width, _infoRect.Y + 3);
+        }
         DrawList(g, text, muted, accent);
 
         // Geluid
@@ -351,15 +358,15 @@ sealed class SettingsPanel : Form
         bool hc = _closeRect.Contains(e.Location), hr = _reconnectRect.Contains(e.Location);
         bool hu = _updateClickable && _updateRect.Contains(e.Location);
         int hcl = ClipAt(e.Location);
-        bool hf = _folderRect.Contains(e.Location), hres = _filters != new ImageFilters() && _resetRect.Contains(e.Location);
+        bool hi = _infoRect.Contains(e.Location), hf = _folderRect.Contains(e.Location), hres = _filters != new ImageFilters() && _resetRect.Contains(e.Location);
         if (row != _hoverRow || hc != _hoverClose || hr != _hoverReconnect || hu != _hoverUpdate
-            || hcl != _hoverClip || hf != _hoverFolder || hres != _hoverReset)
+            || hcl != _hoverClip || hi != _hoverInfo || hf != _hoverFolder || hres != _hoverReset)
         {
             _hoverRow = row; _hoverClose = hc; _hoverReconnect = hr; _hoverUpdate = hu;
-            _hoverClip = hcl; _hoverFolder = hf; _hoverReset = hres;
+            _hoverClip = hcl; _hoverInfo = hi; _hoverFolder = hf; _hoverReset = hres;
             Invalidate();
         }
-        bool clickable = row != -2 || hc || hr || hu || hcl >= 0 || hf || hres || _muteRect.Contains(e.Location)
+        bool clickable = row != -2 || hc || hr || hu || hcl >= 0 || hi || hf || hres || _muteRect.Contains(e.Location)
             || _hlRect.Contains(e.Location) || _rangeRect.Contains(e.Location) || _autoRect.Contains(e.Location) || SliderHit(e.Location) != null;
         Cursor = clickable ? Cursors.Hand : Cursors.Default;
     }
@@ -367,7 +374,7 @@ sealed class SettingsPanel : Form
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        _hoverRow = -2; _hoverClose = _hoverReconnect = _hoverFolder = _hoverReset = false; _hoverClip = -1;
+        _hoverRow = -2; _hoverClose = _hoverReconnect = _hoverFolder = _hoverReset = _hoverInfo = false; _hoverClip = -1;
         Invalidate();
     }
 
@@ -519,6 +526,32 @@ sealed class SettingsPanel : Form
         }
     }
 
+    // ---------- kaartdetails ----------
+
+    Rectangle _infoRect;
+    bool _hoverInfo;
+    CardInfoForm? _info;
+
+    void ShowCardInfo()
+    {
+        _info ??= new CardInfoForm();
+        _info.SetData(_device, _modes, _activeKey);
+        if (!_info.Visible)
+        {
+            var wa = Screen.FromControl(this).WorkingArea;
+            int x = Right + 8 + _info.Width <= wa.Right ? Right + 8 : Math.Max(wa.Left, Left - 8 - _info.Width);
+            _info.Location = new Point(x, Math.Clamp(Top, wa.Top, Math.Max(wa.Top, wa.Bottom - _info.Height)));
+            _info.Show(this);
+        }
+        else _info.Activate();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible) _info?.Hide();
+    }
+
     // ---------- opstarten ----------
 
     public event Action<bool>? AutoStartToggled;
@@ -538,6 +571,7 @@ sealed class SettingsPanel : Form
         if (e.Button != MouseButtons.Left) return;
         if (_closeRect.Contains(e.Location)) { Hide(); return; }
         if (_folderRect.Contains(e.Location)) { FolderClicked?.Invoke(); return; }
+        if (_infoRect.Contains(e.Location)) { ShowCardInfo(); return; }
         if (_filters != new ImageFilters() && _resetRect.Contains(e.Location)) { _filters = new(); FiltersChanged?.Invoke(_filters); Invalidate(); return; }
         if (_rangeRect.Contains(e.Location)) { _filters = _filters with { FullRange = !_filters.FullRange }; FiltersChanged?.Invoke(_filters); Invalidate(); return; }
         if (_autoRect.Contains(e.Location)) { _autoStart = !_autoStart; AutoStartToggled?.Invoke(_autoStart); Invalidate(); return; }
