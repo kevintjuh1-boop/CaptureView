@@ -145,7 +145,7 @@ sealed class SettingsPanel : Form
         _updateRect = new Rectangle(W - Pad - 190, y, 190, 32);
         y += 32 + 20;
         y += 104;                                 // sneltoetsen
-        Height = Math.Max(left, y);
+        Height = Math.Max(left, y) + 8;
     }
 
     // ---------- tekenen ----------
