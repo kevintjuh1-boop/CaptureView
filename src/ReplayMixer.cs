@@ -18,6 +18,10 @@ sealed class ReplayMixer : ISampleProvider
         public float Gain;
         public float Target;
         public float GainStep;
+        public int Rate;
+        public double Speed;
+        public bool Hold;       // clipspeler: aan het eind stil blijven staan (terugspoelen kan nog)
+        public volatile bool Paused;
     }
 
     readonly ISampleProvider _live;
@@ -29,16 +33,22 @@ sealed class ReplayMixer : ISampleProvider
 
     float StepFor(double seconds) => (float)(1.0 / Math.Max(1, WaveFormat.SampleRate * seconds));
 
-    public void Start(float[] data, int rate, int channels, double speed, float gain)
+    public void Start(float[] data, int rate, int channels, double speed, float gain, bool hold = false)
     {
         _liveTarget = 0f; _liveStep = StepFor(0.12);
         _clip = data.Length == 0 || channels != WaveFormat.Channels ? null : new Clip
         {
             Data = data, Channels = channels, Pos = 0,
             Step = speed * rate / WaveFormat.SampleRate,
+            Rate = rate, Speed = speed, Hold = hold,
             Gain = 0f, Target = gain, GainStep = StepFor(0.06),
         };
     }
+
+    /// <summary>Clipspeler: pauzeren, naar een tijd springen (s), snelheid.</summary>
+    public void SetPaused(bool p) { var c = _clip; if (c != null) c.Paused = p; }
+    public void Seek(double seconds) { var c = _clip; if (c != null) c.Pos = Math.Clamp(seconds * c.Rate, 0, Math.Max(0, c.Data.Length / c.Channels - 2)); }
+    public void SetSpeed(double speed) { var c = _clip; if (c != null) { c.Speed = speed; c.Step = speed * c.Rate / WaveFormat.SampleRate; } }
 
     public void Stop()
     {
@@ -66,10 +76,11 @@ sealed class ReplayMixer : ISampleProvider
         {
             var d = clip.Data;
             int frames = d.Length / clip.Channels;
+            if (clip.Paused) return n;
             for (int i = 0; i < n; i += ch)
             {
                 int f = (int)clip.Pos;
-                if (f + 1 >= frames) { _clip = null; break; }
+                if (f + 1 >= frames) { if (!clip.Hold) _clip = null; break; }
                 float t = (float)(clip.Pos - f);
                 if (clip.Gain < clip.Target) clip.Gain = Math.Min(clip.Target, clip.Gain + clip.GainStep);
                 else if (clip.Gain > clip.Target) clip.Gain = Math.Max(clip.Target, clip.Gain - clip.GainStep);
