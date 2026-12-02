@@ -13,6 +13,18 @@ public sealed record VideoMode(int NativeIndex, Guid Subtype, int Width, int Hei
     public string Key => $"{Width}x{Height}@{Fps:0.##}:{FormatName}";
     public string Label => $"{Width} × {Height}   {Fps:0.##} fps   {FormatName}";
     public bool IsUncompressed => Subtype == MfGuids.NV12 || Subtype == MfGuids.YUY2;
+    public string ResolutionLabel => ResLabel(Width, Height);
+
+    /// <summary>Gangbare naam van een resolutie ("Full HD", "4K"…), of leeg als die er niet is.</summary>
+    public static string ResLabel(int w, int h) => (w, h) switch
+    {
+        (3840, 2160) or (4096, 2160) => "4K",
+        (2560, 1440) => "2K",
+        (1920, 1080) => "Full HD",
+        (1280, 720) => "HD",
+        (720, 576) or (720, 480) or (640, 480) => "SD",
+        _ => "",
+    };
 
     /// <summary>
     /// Hoe 'goed' deze stand is. Deze kaart schaalt zelf naar elke resolutie en biedt daardoor ook

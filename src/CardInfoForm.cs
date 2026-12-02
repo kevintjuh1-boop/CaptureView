@@ -6,7 +6,7 @@ namespace CaptureView;
 /// </summary>
 sealed class CardInfoForm : Form
 {
-    const int W = 560, Pad = 20, RowH = 28, MaxRes = 10;
+    const int W = 600, Pad = 20, RowH = 28, MaxRes = 10;
 
     string _device = "";
     string _activeKey = "";
@@ -71,7 +71,7 @@ sealed class CardInfoForm : Form
         var fastest = _modes.MaxBy(m => (m.Fps, (long)m.Width * m.Height))!;
         var bestRaw = _modes.Where(m => m.IsUncompressed && m.Fps >= 49.5).MaxBy(m => ((long)m.Width * m.Height, m.Fps));
         var active = _modes.FirstOrDefault(m => m.Key == _activeKey);
-        list.Add(("Hoogste 16:9", $"{maxRes.Width} × {maxRes.Height} tot {_modes.Where(m => m.Width == maxRes.Width && m.Height == maxRes.Height).Max(m => m.Fps):0.##} fps"));
+        list.Add(("Hoogste 16:9", $"{maxRes.Width} × {maxRes.Height}{(maxRes.ResolutionLabel.Length > 0 ? $" ({maxRes.ResolutionLabel})" : "")} tot {_modes.Where(m => m.Width == maxRes.Width && m.Height == maxRes.Height).Max(m => m.Fps):0.##} fps"));
         list.Add(("Hoogste fps", $"{fastest.Fps:0.##} fps bij {fastest.Width} × {fastest.Height}"));
         list.Add(("Ongecomprimeerd vloeiend", bestRaw == null ? "geen (alleen gecomprimeerd)" : $"tot {bestRaw.Width} × {bestRaw.Height} @ {bestRaw.Fps:0.##} ({bestRaw.FormatName})"));
         list.Add(("Formaten", string.Join(", ", _formats)));
@@ -108,7 +108,7 @@ sealed class CardInfoForm : Form
         g.DrawString("Hoogste fps per resolutie", _section, text, Pad - 1, y);
         y += 28;
         if (_formats.Count == 0) return;
-        int resW = 150;
+        int resW = 190;
         int colW = Math.Min(90, (W - 2 * Pad - resW) / _formats.Count);
         for (int c = 0; c < _formats.Count; c++)
             g.DrawString(_formats[c], _small, muted, Pad + resW + c * colW, y + 6);
@@ -119,6 +119,7 @@ sealed class CardInfoForm : Form
         {
             bool wide = rw * 9 == rh * 16;
             g.DrawString($"{rw} × {rh}", _body, wide ? text : muted, Pad, y + 4);
+            g.DrawString(VideoMode.ResLabel(rw, rh), _small, faint, Pad + 96, y + 5.5f);
             for (int c = 0; c < _formats.Count; c++)
             {
                 var best = _modes.Where(m => m.Width == rw && m.Height == rh && m.FormatName == _formats[c]).MaxBy(m => m.Fps);

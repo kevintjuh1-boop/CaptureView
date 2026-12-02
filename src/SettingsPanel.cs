@@ -290,10 +290,11 @@ sealed class SettingsPanel : Form
             {
                 var m = _modes[idx];
                 g.DrawString($"{m.Width} × {m.Height}", _body, text, r.X + 10, ty);
-                g.DrawString($"{m.Fps:0.##} fps", _body, text, r.X + 130, ty);
-                g.DrawString(m.FormatName, _small, muted, r.X + 210, ty + 1.5f);
+                g.DrawString(m.ResolutionLabel, _small, muted, r.X + 104, ty + 1.5f);
+                g.DrawString($"{m.Fps:0.##} fps", _body, text, r.X + 178, ty);
+                g.DrawString(m.FormatName, _small, muted, r.X + 240, ty + 1.5f);
                 if (m.Key == _activeKey && _selectedKey == "auto")
-                    g.DrawString("actief", _small, accent, r.X + 270, ty + 1.5f);
+                    g.DrawString("actief", _small, accent, r.X + 288, ty + 1.5f);
             }
             if (selected) g.DrawString(Theme.IconCheck, _icon, accent, r.Right - 28, r.Y + (r.Height - 14) / 2f);
         }
