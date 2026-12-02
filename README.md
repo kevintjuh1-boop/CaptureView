@@ -86,6 +86,34 @@ allergrootste knallen, 10 = veel momenten; standaard 4, en 5 is nog steeds behou
 iets weggegooid). De clips worden niet opnieuw gecodeerd: het beeld komt direct uit de buffer van
 "Nog een keer", dus opslaan kost ongeveer een tiende seconde.
 
+## Clips terugkijken
+
+In het paneel (Tab) staan onder **Clips** je bewaarde momenten, de nieuwste bovenaan (**Map openen** toont
+`Video's\CaptureView`). Klik op een clip: hij speelt af in het CaptureView-venster zelf, dus je vrienden in de
+stream kijken mee, met filmbalken, **"Terugkijken."** en de tijd. Alleen zolang er een clip speelt werkt de
+bediening (zoals in LivePlay); daarbuiten blijft het scherm puur gameplay.
+
+| Toets | Wat |
+|---|---|
+| Spatie | Pauze / verder |
+| ← / → | 5 s terug / vooruit |
+| ↑ / ↓ | Snelheid 1× / 0,5× |
+| Esc of R | Meteen terug naar live |
+
+## Beeld
+
+In het paneel onder **Beeld**: **Scherpte** (verscherpen door de videokaart, handig bij een groot venster op een
+1440p-scherm), **Helderheid**, **Contrast**, **Verzadiging**, en **Volledig kleurbereik (0–255)**. Ziet het beeld
+er flets uit (grijs in plaats van zwart), of juist te donker met dichtgelopen schaduwen, zet dan het kleurbereik
+om; het hoort hetzelfde te staan als **RGB-bereik** op de PS5. **Standaard** zet alles terug.
+
+## Met Windows starten
+
+Zet in het paneel onder **Opstarten** **Met Windows starten** aan. CaptureView start dan onzichtbaar in het
+systeemvak en verschijnt zodra de PS5 beeld geeft. Na 5 minuten zonder beeld gaat hij terug naar het
+systeemvak. Rechtsklik op het pictogram: **Openen** of **Afsluiten**. Let op: zolang CaptureView wacht, houdt
+hij de kaart bezet (OBS kan er dan niet bij).
+
 ## Sessiekaart
 
 Als je CaptureView sluit (of als er 5 minuten geen beeld meer is, bijvoorbeeld omdat de PS5 uit is),
