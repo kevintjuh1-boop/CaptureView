@@ -42,6 +42,19 @@ Start CaptureView via het Startmenu of de snelkoppeling op je bureaublad.
 - Valt de kaart weg (kabel eruit, OBS die hem bezet houdt), dan probeert CaptureView het
   elke seconde opnieuw.
 
+## Andere kaart of geluidsbron kiezen (bijv. Elgato)
+
+Open het paneel (**Tab**). Bovenaan de linkerkolom staan keuzelijsten, net als een bron in OBS:
+
+- **Videobron** (onder *Beeldstand*): elke videobron die Windows kent, bijvoorbeeld *Game Capture HD60 X* of *Cam Link 4K*.
+- **Ingang** (onder *Geluid*): elk opnameapparaat van Windows, dus ook het geluid van een Elgato, een losse
+  geluidskaart of een microfoon.
+- **Afspelen via**: het apparaat waarop CaptureView het geluid afspeelt (standaard: wat Windows als standaard heeft).
+
+**Automatisch** zoekt zelf naar iets dat op een capture-kaart lijkt (C1-1, Elgato, AVerMedia, …).
+Je keuze wordt bewaard; is het apparaat er een keer niet, dan staat er *niet gevonden* en valt CaptureView terug op automatisch.
+Onderaan de geluidslijsten opent **Geluidsinstellingen van Windows…** het bekende Geluid-venster.
+
 ## Delen in Discord
 
 1. Start CaptureView.

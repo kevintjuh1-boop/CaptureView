@@ -8,8 +8,11 @@ public sealed class AppSettings
     /// <summary>Deel van de naam van de videobron. Leeg = eerste kaart die op een capture-kaart lijkt.</summary>
     public string VideoDevice { get; set; } = "C1-1 USB3 Video";
 
-    /// <summary>Deel van de naam van de geluidsbron.</summary>
+    /// <summary>Naam (of deel ervan) van de geluidsingang. Leeg = automatisch de kaart zoeken.</summary>
     public string AudioDevice { get; set; } = "C1-1 USB3 Audio";
+
+    /// <summary>Naam van het afspeelapparaat. Leeg = standaardapparaat van Windows.</summary>
+    public string AudioOutputDevice { get; set; } = "";
 
     /// <summary>"auto" of de sleutel van een beeldstand (bijv. "1920x1080@60:NV12").</summary>
     public string VideoMode { get; set; } = "auto";

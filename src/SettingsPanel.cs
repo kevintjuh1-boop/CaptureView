@@ -40,6 +40,7 @@ sealed class SettingsPanel : Form
     readonly Font _icon = Theme.IconFont(14f);
     readonly Font _kbd = Theme.SansFont(11.5f);
 
+    Rectangle _videoSrcRect, _audioInRect, _audioOutRect;
     Rectangle _closeRect, _listRect, _muteRect, _volRect, _delayRect, _reconnectRect, _updateRect;
     string _updateLabel = "";
     bool _updateClickable, _hoverUpdate;
@@ -112,13 +113,16 @@ sealed class SettingsPanel : Form
         y += 28;                                  // sectiekop beeld
         int top = y;
         const int LW = ColW - 2 * Pad, RW = W - Rx - Pad;
+        _videoSrcRect = new Rectangle(Pad - 6, y, LW + 12, 32); y += 40;
 
         // ---- linkerkolom: beeldstand, geluid, beeld ----
         int rows = Math.Min(MaxRows, Math.Max(1, RowCount));
         _listRect = new Rectangle(Pad - 6, y, LW + 12, rows * RowH);
-        _infoRect = new Rectangle(ColW - Pad - 100, y - 28, 100, 22);
+        _infoRect = new Rectangle(ColW - Pad - 100, _videoSrcRect.Y - 28, 100, 22);
         y += _listRect.Height + 20;
         y += 28;                                  // sectiekop geluid
+        _audioInRect = new Rectangle(Pad - 6, y, LW + 12, 32); y += 36;
+        _audioOutRect = new Rectangle(Pad - 6, y, LW + 12, 32); y += 40;
         _muteRect = new Rectangle(Pad, y, LW, 32); y += 40;
         _volRect = new Rectangle(Pad, y, LW, 40); y += 48;
         _delayRect = new Rectangle(Pad, y, LW, 40); y += 56;
@@ -178,23 +182,26 @@ sealed class SettingsPanel : Form
         }
 
         // Beeldstand
-        int y = _listRect.Y - 28;
+        int y = _videoSrcRect.Y - 28;
         g.DrawString("Beeldstand", _section, text, Pad - 1, y);
         using (var ib = new SolidBrush(_hoverInfo ? Theme.Text : Theme.TextMuted))
         {
             var isz = g.MeasureString("Kaartdetails", _small);
             g.DrawString("Kaartdetails", _small, ib, _infoRect.Right - isz.Width, _infoRect.Y + 3);
         }
+        DrawPicker(g, _videoSrcRect, "Videobron", PickerValue(_videoSetting, _device, "Automatisch"), _hoverPick == "video", text, muted);
         DrawList(g, text, muted, accent);
 
         // Geluid
-        y = _muteRect.Y - 28;
+        y = _audioInRect.Y - 28;
         g.DrawString("Geluid", _section, text, Pad - 1, y);
         if (!string.IsNullOrEmpty(_audioStatus))
         {
             var sz = g.MeasureString(_audioStatus, _small);
             g.DrawString(_audioStatus, _small, muted, ColW - Pad - sz.Width, y + 3);
         }
+        DrawPicker(g, _audioInRect, "Ingang", PickerValue(_audioInSetting, _audioInActive, "Automatisch"), _hoverPick == "in", text, muted);
+        DrawPicker(g, _audioOutRect, "Afspelen via", PickerValue(_audioOutSetting, _audioOutActive, "Standaard"), _hoverPick == "out", text, muted);
         DrawToggle(g, _muteRect, "Geluid afspelen", !_muted, text);
         DrawSlider(g, _volRect, "Volume", $"{Math.Round(_volume * 100)}%", _volume, text, muted);
         DrawSlider(g, _delayRect, "Geluid vertragen", _delay == 0 ? "uit" : $"{_delay} ms", _delay / 300f, text, muted);
@@ -203,7 +210,7 @@ sealed class SettingsPanel : Form
         DrawGallery(g, text, muted, accent);
         g.DrawString("Opstarten", _section, text, Rx - 1, _autoRect.Y - 28);
         DrawToggle(g, _autoRect, "Met Windows starten, tonen bij beeld", _autoStart, text);
-        using (var sep = new Pen(Theme.Border)) g.DrawLine(sep, ColW - Pad / 2, _listRect.Y - 28, ColW - Pad / 2, Height - Pad);
+        using (var sep = new Pen(Theme.Border)) g.DrawLine(sep, ColW - Pad / 2, _videoSrcRect.Y - 28, ColW - Pad / 2, Height - Pad);
 
         // Knop
         using (var path = Theme.RoundRect(_reconnectRect, 6))
@@ -359,15 +366,17 @@ sealed class SettingsPanel : Form
         bool hc = _closeRect.Contains(e.Location), hr = _reconnectRect.Contains(e.Location);
         bool hu = _updateClickable && _updateRect.Contains(e.Location);
         int hcl = ClipAt(e.Location);
+        string? hp = PickerAt(e.Location);
         bool hi = _infoRect.Contains(e.Location), hf = _folderRect.Contains(e.Location), hres = _filters != new ImageFilters() && _resetRect.Contains(e.Location);
         if (row != _hoverRow || hc != _hoverClose || hr != _hoverReconnect || hu != _hoverUpdate
-            || hcl != _hoverClip || hi != _hoverInfo || hf != _hoverFolder || hres != _hoverReset)
+            || hcl != _hoverClip || hi != _hoverInfo || hf != _hoverFolder || hres != _hoverReset || hp != _hoverPick)
         {
+            _hoverPick = hp;
             _hoverRow = row; _hoverClose = hc; _hoverReconnect = hr; _hoverUpdate = hu;
             _hoverClip = hcl; _hoverInfo = hi; _hoverFolder = hf; _hoverReset = hres;
             Invalidate();
         }
-        bool clickable = row != -2 || hc || hr || hu || hcl >= 0 || hi || hf || hres || _muteRect.Contains(e.Location)
+        bool clickable = row != -2 || hc || hr || hu || hcl >= 0 || hi || hf || hres || hp != null || _muteRect.Contains(e.Location)
             || _hlRect.Contains(e.Location) || _rangeRect.Contains(e.Location) || _autoRect.Contains(e.Location) || SliderHit(e.Location) != null;
         Cursor = clickable ? Cursors.Hand : Cursors.Default;
     }
@@ -375,7 +384,7 @@ sealed class SettingsPanel : Form
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        _hoverRow = -2; _hoverClose = _hoverReconnect = _hoverFolder = _hoverReset = _hoverInfo = false; _hoverClip = -1;
+        _hoverRow = -2; _hoverClose = _hoverReconnect = _hoverFolder = _hoverReset = _hoverInfo = false; _hoverClip = -1; _hoverPick = null;
         Invalidate();
     }
 
@@ -553,6 +562,152 @@ sealed class SettingsPanel : Form
         if (!Visible) _info?.Hide();
     }
 
+    // ---------- bronnen (video, geluid in/uit) ----------
+
+    /// <summary>Gekozen bron of "" (automatisch); Windows-naam als waarde.</summary>
+    public event Action<string>? VideoDeviceSelected;
+    public event Action<string>? AudioInputSelected;
+    public event Action<string>? AudioOutputSelected;
+    public Func<List<string>>? ListVideoDevices, ListAudioInputs, ListAudioOutputs;
+
+    string _videoSetting = "", _audioInSetting = "", _audioInActive = "", _audioOutSetting = "", _audioOutActive = "";
+    string? _hoverPick;
+    ContextMenuStrip? _menu;
+
+    /// <summary>Wat er gekozen is (leeg = automatisch) en wat er nu echt gebruikt wordt.</summary>
+    public void SetSources(string videoSetting, string audioInSetting, string audioInActive, string audioOutSetting, string audioOutActive)
+    {
+        if (_videoSetting == videoSetting && _audioInSetting == audioInSetting && _audioInActive == audioInActive
+            && _audioOutSetting == audioOutSetting && _audioOutActive == audioOutActive) return;
+        _videoSetting = videoSetting; _audioInSetting = audioInSetting; _audioInActive = audioInActive;
+        _audioOutSetting = audioOutSetting; _audioOutActive = audioOutActive;
+        Invalidate();
+    }
+
+    /// <summary>Tekst in de keuzeregel: wat er gekozen is, en wat er werkelijk gebruikt wordt als dat afwijkt.</summary>
+    static string PickerValue(string setting, string active, string autoLabel)
+    {
+        if (setting.Length == 0) return string.IsNullOrEmpty(active) ? autoLabel : $"{autoLabel} · {active}";
+        if (string.IsNullOrEmpty(active) || active.Contains(setting, StringComparison.OrdinalIgnoreCase)) return string.IsNullOrEmpty(active) ? setting : active;
+        return $"{setting} niet gevonden · {active}";
+    }
+
+    string? PickerAt(Point p) =>
+        _videoSrcRect.Contains(p) ? "video" : _audioInRect.Contains(p) ? "in" : _audioOutRect.Contains(p) ? "out" : null;
+
+    void DrawPicker(Graphics g, Rectangle r, string label, string value, bool hover, Brush text, Brush muted)
+    {
+        if (hover)
+        {
+            using var p = Theme.RoundRect(r, 6);
+            using var b = new SolidBrush(Theme.SurfaceHover);
+            g.FillPath(b, p);
+        }
+        float ty = r.Y + (r.Height - 18) / 2f;
+        g.DrawString(label, _body, text, r.X + 6, ty);
+        float lw = g.MeasureString(label, _body).Width + 16;
+        var chevron = new RectangleF(r.Right - 24, r.Y + (r.Height - 14) / 2f, 18, 16);
+        g.DrawString(Theme.IconChevronDown, _icon, hover ? text : muted, chevron.X, chevron.Y);
+        var vr = new RectangleF(r.X + 6 + lw, ty + 1.5f, chevron.X - 6 - (r.X + 6 + lw), 18);
+        using var fmt = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far, Trimming = StringTrimming.EllipsisCharacter };
+        g.DrawString(value, _small, muted, vr, fmt);
+    }
+
+    void ShowPickerMenu(string which)
+    {
+        _menu?.Dispose();
+        _menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false, ShowCheckMargin = true, Font = _small };
+        var (list, setting, autoLabel, pick) = which switch
+        {
+            "video" => (ListVideoDevices, _videoSetting, "Automatisch (capture-kaart zoeken)", (Action<string>)(v => VideoDeviceSelected?.Invoke(v))),
+            "in" => (ListAudioInputs, _audioInSetting, "Automatisch (capture-kaart zoeken)", v => AudioInputSelected?.Invoke(v)),
+            _ => (ListAudioOutputs, _audioOutSetting, "Standaardapparaat van Windows", (Action<string>)(v => AudioOutputSelected?.Invoke(v))),
+        };
+        List<string> names;
+        try { names = list?.Invoke() ?? []; } catch { names = []; }
+
+        void Add(string label, string value, bool check, bool enabled = true)
+        {
+            var item = new ToolStripMenuItem(label) { Checked = check, Enabled = enabled, ForeColor = Theme.Text };
+            item.Click += (_, _) => { pick(value); Invalidate(); };
+            _menu!.Items.Add(item);
+        }
+
+        Add(autoLabel, "", setting.Length == 0);
+        _menu.Items.Add(new ToolStripSeparator());
+        bool exact = names.Any(n => string.Equals(n, setting, StringComparison.OrdinalIgnoreCase));
+        foreach (var n in names)
+        {
+            bool check = setting.Length > 0 && (exact
+                ? string.Equals(n, setting, StringComparison.OrdinalIgnoreCase)
+                : n.Contains(setting, StringComparison.OrdinalIgnoreCase));
+            Add(n, n, check);
+            if (check && !exact) exact = true; // maar één vinkje
+        }
+        if (setting.Length > 0 && !names.Any(n => n.Contains(setting, StringComparison.OrdinalIgnoreCase)))
+            Add($"{setting}  (niet aangesloten)", setting, true);
+        if (names.Count == 0)
+            _menu.Items.Add(new ToolStripMenuItem("Geen apparaten gevonden") { Enabled = false });
+
+        if (which != "video")
+        {
+            _menu.Items.Add(new ToolStripSeparator());
+            var sys = new ToolStripMenuItem("Geluidsinstellingen van Windows…") { ForeColor = Theme.TextMuted };
+            string tab = which == "in" ? "1" : "0";
+            sys.Click += (_, _) =>
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("control.exe", $"mmsys.cpl,,{tab}") { UseShellExecute = true }); }
+                catch { }
+            };
+            _menu.Items.Add(sys);
+        }
+
+        var r = which == "video" ? _videoSrcRect : which == "in" ? _audioInRect : _audioOutRect;
+        _menu.MinimumSize = new Size(r.Width, 0);
+        _menu.Show(this, new Point(r.X, r.Bottom + 2));
+    }
+
+    /// <summary>Donker keuzemenu in de stijl van het paneel.</summary>
+    sealed class DarkMenuRenderer() : ToolStripProfessionalRenderer(new DarkColors())
+    {
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Enabled ? e.Item.ForeColor : Theme.TextFaint;
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            using var f = Theme.IconFont(12f);
+            using var b = new SolidBrush(Theme.Accent);
+            var r = e.ImageRectangle;
+            e.Graphics.DrawString(Theme.IconCheck, f, b, r.X + 1, r.Y + (r.Height - 12) / 2f);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            using var pen = new Pen(Theme.Border);
+            int y = e.Item.Height / 2;
+            e.Graphics.DrawLine(pen, 4, y, e.Item.Width - 4, y);
+        }
+    }
+
+    sealed class DarkColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Theme.Background;
+        public override Color MenuBorder => Theme.Border;
+        public override Color MenuItemBorder => Theme.SurfaceHover;
+        public override Color MenuItemSelected => Theme.SurfaceHover;
+        public override Color CheckBackground => Theme.Background;
+        public override Color CheckSelectedBackground => Theme.SurfaceHover;
+        public override Color CheckPressedBackground => Theme.SurfaceHover;
+        public override Color ImageMarginGradientBegin => Theme.Background;
+        public override Color ImageMarginGradientMiddle => Theme.Background;
+        public override Color ImageMarginGradientEnd => Theme.Background;
+        public override Color SeparatorDark => Theme.Border;
+        public override Color SeparatorLight => Theme.Border;
+    }
+
     // ---------- opstarten ----------
 
     public event Action<bool>? AutoStartToggled;
@@ -573,6 +728,8 @@ sealed class SettingsPanel : Form
         if (_closeRect.Contains(e.Location)) { Hide(); return; }
         if (_folderRect.Contains(e.Location)) { FolderClicked?.Invoke(); return; }
         if (_infoRect.Contains(e.Location)) { ShowCardInfo(); return; }
+        var pick = PickerAt(e.Location);
+        if (pick != null) { ShowPickerMenu(pick); return; }
         if (_filters != new ImageFilters() && _resetRect.Contains(e.Location)) { _filters = new(); FiltersChanged?.Invoke(_filters); Invalidate(); return; }
         if (_rangeRect.Contains(e.Location)) { _filters = _filters with { FullRange = !_filters.FullRange }; FiltersChanged?.Invoke(_filters); Invalidate(); return; }
         if (_autoRect.Contains(e.Location)) { _autoStart = !_autoStart; AutoStartToggled?.Invoke(_autoStart); Invalidate(); return; }
@@ -667,7 +824,7 @@ sealed class SettingsPanel : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _title.Dispose(); _section.Dispose(); _body.Dispose(); _small.Dispose(); _icon.Dispose(); _kbd.Dispose(); }
+        if (disposing) { _menu?.Dispose(); _title.Dispose(); _section.Dispose(); _body.Dispose(); _small.Dispose(); _icon.Dispose(); _kbd.Dispose(); }
         base.Dispose(disposing);
     }
 }

@@ -17,6 +17,7 @@ public sealed class AudioPassthrough : IDisposable
     const int TrimMarginMs = 35;      // boven doel + marge: overschot weggooien
 
     readonly Func<string> _deviceMatch;
+    readonly Func<string> _outputMatch;
     readonly System.Threading.Timer _watchdog;
     readonly object _lock = new();
     WasapiCapture? _capture;
@@ -39,9 +40,10 @@ public sealed class AudioPassthrough : IDisposable
     public bool IsRunning => !_failed;
     public event Action? StatusChanged;
 
-    public AudioPassthrough(Func<string> deviceMatch, float volume, bool muted, int delayMs)
+    public AudioPassthrough(Func<string> deviceMatch, Func<string> outputMatch, float volume, bool muted, int delayMs)
     {
         _deviceMatch = deviceMatch;
+        _outputMatch = outputMatch;
         _level = volume;
         _muted = muted;
         _delayMs = delayMs;
@@ -109,18 +111,64 @@ public sealed class AudioPassthrough : IDisposable
 
     sealed class NoDeviceException(string msg) : Exception(msg);
 
+    /// <summary>Herkenbare namen van capture-kaarten, voor "Automatisch".</summary>
+    static readonly string[] CaptureHints = ["C1-1", "capture", "hdmi", "usb3 audio", "elgato", "cam link", "avermedia", "hd60", "4k60", "4k x"];
+
+    /// <summary>Precies dezelfde naam eerst, anders een apparaat waar de tekst in voorkomt.</summary>
+    static MMDevice? Pick(List<MMDevice> devices, string match)
+    {
+        if (match.Length == 0) return null;
+        return devices.FirstOrDefault(d => string.Equals(d.FriendlyName, match, StringComparison.OrdinalIgnoreCase))
+            ?? devices.FirstOrDefault(d => d.FriendlyName.Contains(match, StringComparison.OrdinalIgnoreCase));
+    }
+
+    static MMDevice PickOutput(MMDeviceEnumerator enumerator, string match)
+    {
+        if (match.Length > 0)
+        {
+            var outs = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
+            var chosen = Pick(outs, match);
+            foreach (var d in outs) if (d != chosen) d.Dispose();
+            if (chosen != null) return chosen;
+            Log.Write($"Afspeelapparaat '{match}' niet gevonden, standaardapparaat gebruikt");
+        }
+        return enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+    }
+
+    /// <summary>Namen van alle actieve geluidsingangen (opnameapparaten).</summary>
+    public static List<string> ListInputs() => ListEndpoints(DataFlow.Capture);
+
+    /// <summary>Namen van alle actieve afspeelapparaten.</summary>
+    public static List<string> ListOutputs() => ListEndpoints(DataFlow.Render);
+
+    static List<string> ListEndpoints(DataFlow flow)
+    {
+        var names = new List<string>();
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            foreach (var d in enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active))
+            {
+                using (d) names.Add(d.FriendlyName);
+            }
+        }
+        catch (Exception ex) { Log.Write("Geluidsapparaten opsommen mislukt: " + ex.Message); }
+        names.Sort(StringComparer.CurrentCultureIgnoreCase);
+        return names;
+    }
+
+    public string? OutputName { get; private set; }
+
     void Start()
     {
         using var enumerator = new MMDeviceEnumerator();
         var devices = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).ToList();
         string match = _deviceMatch();
-        var dev = devices.FirstOrDefault(d => match.Length > 0 && d.FriendlyName.Contains(match, StringComparison.OrdinalIgnoreCase))
-               ?? devices.FirstOrDefault(d => d.FriendlyName.Contains("C1-1", StringComparison.OrdinalIgnoreCase))
-               ?? devices.FirstOrDefault(d => d.FriendlyName.Contains("capture", StringComparison.OrdinalIgnoreCase)
-                                           || d.FriendlyName.Contains("hdmi", StringComparison.OrdinalIgnoreCase)
-                                           || d.FriendlyName.Contains("usb3 audio", StringComparison.OrdinalIgnoreCase));
+        var dev = Pick(devices, match)
+               ?? devices.FirstOrDefault(d => CaptureHints.Any(h => d.FriendlyName.Contains(h, StringComparison.OrdinalIgnoreCase)));
         foreach (var d in devices) if (d != dev) d.Dispose();
-        if (dev == null) throw new NoDeviceException("Geen geluid van de kaart gevonden");
+        if (dev == null)
+            throw new NoDeviceException(match.Length > 0 ? $"Geluidsbron niet gevonden: {match}" : "Geen geluid van de kaart gevonden");
 
         DeviceName = dev.FriendlyName;
         _capture = new WasapiCapture(dev, true, CaptureBufferMs);
@@ -138,8 +186,9 @@ public sealed class AudioPassthrough : IDisposable
         _volume = new VolumeSampleProvider(_mixer);
         ApplyVolume();
 
-        var renderDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        var renderDevice = PickOutput(enumerator, _outputMatch());
         _renderDevice = renderDevice;
+        OutputName = renderDevice.FriendlyName;
         _output = new WasapiOut(renderDevice, AudioClientShareMode.Shared, true, OutputLatencyMs);
         _output.Init(new SampleToWaveProvider(_volume));
         _output.PlaybackStopped += (_, e) => { if (e.Exception != null) Fail("Geluid weggevallen, opnieuw verbinden…"); };

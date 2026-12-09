@@ -70,6 +70,30 @@ sealed class MainForm : Form
         _panel.MuteChanged += m => SetMuted(m);
         _panel.VolumeChanged += v => { if (_audio != null) _audio.Volume = v; _settings.Volume = v; };
         _panel.DelayChanged += d => { if (_audio != null) _audio.DelayMs = d; _settings.AudioDelayMs = d; _settings.Save(); };
+        _panel.ListVideoDevices = VideoCapture.ListDevices;
+        _panel.ListAudioInputs = AudioPassthrough.ListInputs;
+        _panel.ListAudioOutputs = AudioPassthrough.ListOutputs;
+        _panel.VideoDeviceSelected += name =>
+        {
+            _settings.VideoDevice = name;
+            _settings.Save();
+            _capture?.Reconnect();
+            UpdateUi();
+        };
+        _panel.AudioInputSelected += name =>
+        {
+            _settings.AudioDevice = name;
+            _settings.Save();
+            _audio?.Restart();
+            UpdateUi();
+        };
+        _panel.AudioOutputSelected += name =>
+        {
+            _settings.AudioOutputDevice = name;
+            _settings.Save();
+            _audio?.Restart();
+            UpdateUi();
+        };
         _panel.ReconnectClicked += () => { _capture?.Reconnect(); _audio?.Restart(); };
         _panel.UpdateClicked += () => _ = InstallUpdate();
         _panel.HighlightsToggled += on => { _settings.HighlightsEnabled = on; _settings.Save(); UpdateUi(); };
@@ -168,7 +192,7 @@ sealed class MainForm : Form
         });
         _capture.StatusChanged += _ => BeginInvokeSafe(UpdateUi);
 
-        _audio = new AudioPassthrough(() => _settings.AudioDevice, _settings.Volume, _settings.Muted, _settings.AudioDelayMs);
+        _audio = new AudioPassthrough(() => _settings.AudioDevice, () => _settings.AudioOutputDevice, _settings.Volume, _settings.Muted, _settings.AudioDelayMs);
         _audio.StatusChanged += () => BeginInvokeSafe(UpdateUi);
         _clips = new ClipPlayer(_renderer, _audio);
         _clips.Failed += reason => BeginInvokeSafe(() => Toast("Clip afspelen lukte niet", reason, warn: true));
@@ -279,6 +303,8 @@ sealed class MainForm : Form
         string activeKey = st.Mode?.Key ?? "";
         _panel.SetState(_settings.VideoMode, activeKey, label, _audio.IsRunning ? (_audio.DeviceName ?? "") : _audio.Status,
             _audio.Muted, _audio.Volume, _audio.DelayMs);
+        _panel.SetSources(_settings.VideoDevice, _settings.AudioDevice, _audio.IsRunning ? (_audio.DeviceName ?? "") : "",
+            _settings.AudioOutputDevice, _audio.IsRunning ? (_audio.OutputName ?? "") : "");
         int saved;
         lock (_session.Moments) saved = _session.Moments.Count(m => m.ClipPath != null);
         _panel.SetHighlights(_settings.HighlightsEnabled, _settings.HighlightSensitivity, _settings.HighlightMaxClips,
