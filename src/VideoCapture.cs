@@ -157,14 +157,28 @@ public sealed class VideoCapture : IDisposable
         return list;
     }
 
-    static readonly string[] CaptureHints = ["capture", "usb3 video", "hdmi", "c1-1", "cam link", "elgato", "avermedia", "uvc"];
+    /// <summary>Namen van alle videobronnen die Windows kent (voor de keuzelijst).</summary>
+    public static List<string> ListDevices()
+    {
+        try
+        {
+            var names = EnumerateDevices().Select(d => d.name).Where(n => n.Length > 0).Distinct().ToList();
+            names.Sort(StringComparer.CurrentCultureIgnoreCase);
+            return names;
+        }
+        catch (Exception ex) { Log.Write("Videobronnen opsommen mislukt: " + ex.Message); return []; }
+    }
+
+    static readonly string[] CaptureHints = ["capture", "usb3 video", "hdmi", "c1-1", "cam link", "elgato", "hd60", "4k60", "avermedia", "uvc"];
 
     Session? OpenSession()
     {
         SetStatus(new CaptureStatus { State = CaptureState.Searching, Message = "Zoeken naar de capture-kaart…" });
         var devices = EnumerateDevices();
         string match = _deviceMatch();
-        var dev = devices.FirstOrDefault(d => match.Length > 0 && d.name.Contains(match, StringComparison.OrdinalIgnoreCase));
+        var dev = devices.FirstOrDefault(d => match.Length > 0 && string.Equals(d.name, match, StringComparison.OrdinalIgnoreCase));
+        if (dev.name == null)
+            dev = devices.FirstOrDefault(d => match.Length > 0 && d.name.Contains(match, StringComparison.OrdinalIgnoreCase));
         if (dev.name == null)
             dev = devices.FirstOrDefault(d => CaptureHints.Any(h => d.name.Contains(h, StringComparison.OrdinalIgnoreCase)));
         if (dev.name == null)
