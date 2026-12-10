@@ -126,6 +126,12 @@ sealed class MainForm : Form
             }
             catch (Exception ex) { Log.Write("Map openen: " + ex.Message); }
         };
+        _panel.KeepAwakeToggled += on =>
+        {
+            _settings.KeepScreenAwake = on;
+            _settings.Save();
+            UpdateAwake();
+        };
         _panel.AutoStartToggled += on =>
         {
             _settings.StartWithWindows = on;
@@ -200,6 +206,7 @@ sealed class MainForm : Form
         _renderer.SetFilters(filters);
         _panel.SetFilters(filters);
         _panel.SetAutoStart(_settings.StartWithWindows);
+        _panel.SetKeepAwake(_settings.KeepScreenAwake);
         if (_settings.StartWithWindows) AutoStart.Apply(true); // pad bijwerken na verplaatsen
 
         if (_settings.ReplayEnabled)
@@ -267,6 +274,7 @@ sealed class MainForm : Form
     {
         if (_capture == null || _audio == null) return;
         CheckSessionEnd();
+        UpdateAwake();
         CheckTrayReveal();
         var (label, dot, pulse) = VideoState();
         var st = _capture.Status;
@@ -614,6 +622,22 @@ sealed class MainForm : Form
         PositionOverlay();
     }
 
+    bool _awake;
+
+    /// <summary>Alleen wakker houden bij live beeld in een zichtbaar venster; zonder signaal mag het scherm gewoon uit.</summary>
+    void SetAwake(bool on)
+    {
+        if (on == _awake) return;
+        _awake = on;
+        KeepAwake.Apply(on);
+    }
+
+    void UpdateAwake()
+    {
+        var since = _capture?.SinceLastFrame ?? TimeSpan.MaxValue;
+        SetAwake(_settings.KeepScreenAwake && Visible && since < TimeSpan.FromMinutes(2));
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         _uiTimer.Stop();
@@ -625,6 +649,7 @@ sealed class MainForm : Form
         }
         _settings.Save();
         RestoreCursor();
+        SetAwake(false);
         UnregisterHotKey(Handle, HotkeyReplay);
         UnregisterHotKey(Handle, HotkeyMark);
         _clips?.Cancel();

@@ -30,6 +30,8 @@ public sealed class AppSettings
     public int WindowWidth { get; set; } = 1280;
     public int WindowHeight { get; set; } = 720;
     public bool CheckForUpdates { get; set; } = true;
+    /// <summary>Scherm niet laten uitgaan zolang CaptureView open is (controller-input telt voor Windows niet).</summary>
+    public bool KeepScreenAwake { get; set; } = true;
     public bool Fullscreen { get; set; }
 
     /// <summary>"Nog een keer": laatste seconden in het geheugen bijhouden (NVENC) en op R vertraagd afspelen.</summary>

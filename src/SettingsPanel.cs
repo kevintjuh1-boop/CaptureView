@@ -146,7 +146,8 @@ sealed class SettingsPanel : Form
         _galleryRect = new Rectangle(Rx - 6, y, RW + 12, ClipRows * ClipRowH);
         y += _galleryRect.Height + 20;
         y += 28;                                  // sectiekop opstarten
-        _autoRect = new Rectangle(Rx, y, RW, 32); y += 48;
+        _autoRect = new Rectangle(Rx, y, RW, 32); y += 40;
+        _awakeRect = new Rectangle(Rx, y, RW, 32); y += 48;
         _reconnectRect = new Rectangle(Rx, y, 160, 32);
         _updateRect = new Rectangle(W - Pad - 190, y, 190, 32);
         y += 32 + 20;
@@ -208,8 +209,9 @@ sealed class SettingsPanel : Form
         DrawHighlights(g, text, muted);
         DrawPicture(g, text, muted);
         DrawGallery(g, text, muted, accent);
-        g.DrawString("Opstarten", _section, text, Rx - 1, _autoRect.Y - 28);
+        g.DrawString("Systeem", _section, text, Rx - 1, _autoRect.Y - 28);
         DrawToggle(g, _autoRect, "Met Windows starten, tonen bij beeld", _autoStart, text);
+        DrawToggle(g, _awakeRect, "Scherm wakker houden", _keepAwake, text);
         using (var sep = new Pen(Theme.Border)) g.DrawLine(sep, ColW - Pad / 2, _videoSrcRect.Y - 28, ColW - Pad / 2, Height - Pad);
 
         // Knop
@@ -377,7 +379,7 @@ sealed class SettingsPanel : Form
             Invalidate();
         }
         bool clickable = row != -2 || hc || hr || hu || hcl >= 0 || hi || hf || hres || hp != null || _muteRect.Contains(e.Location)
-            || _hlRect.Contains(e.Location) || _rangeRect.Contains(e.Location) || _autoRect.Contains(e.Location) || SliderHit(e.Location) != null;
+            || _hlRect.Contains(e.Location) || _rangeRect.Contains(e.Location) || _autoRect.Contains(e.Location) || _awakeRect.Contains(e.Location) || SliderHit(e.Location) != null;
         Cursor = clickable ? Cursors.Hand : Cursors.Default;
     }
 
@@ -721,6 +723,17 @@ sealed class SettingsPanel : Form
         Invalidate();
     }
 
+    public event Action<bool>? KeepAwakeToggled;
+    Rectangle _awakeRect;
+    bool _keepAwake;
+
+    public void SetKeepAwake(bool on)
+    {
+        if (_keepAwake == on) return;
+        _keepAwake = on;
+        Invalidate();
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
@@ -733,6 +746,7 @@ sealed class SettingsPanel : Form
         if (_filters != new ImageFilters() && _resetRect.Contains(e.Location)) { _filters = new(); FiltersChanged?.Invoke(_filters); Invalidate(); return; }
         if (_rangeRect.Contains(e.Location)) { _filters = _filters with { FullRange = !_filters.FullRange }; FiltersChanged?.Invoke(_filters); Invalidate(); return; }
         if (_autoRect.Contains(e.Location)) { _autoStart = !_autoStart; AutoStartToggled?.Invoke(_autoStart); Invalidate(); return; }
+        if (_awakeRect.Contains(e.Location)) { _keepAwake = !_keepAwake; KeepAwakeToggled?.Invoke(_keepAwake); Invalidate(); return; }
         int clip = ClipAt(e.Location);
         if (clip >= 0) { ClipClicked?.Invoke(_clipItems[clip]); return; }
         if (_reconnectRect.Contains(e.Location)) { ReconnectClicked?.Invoke(); return; }
